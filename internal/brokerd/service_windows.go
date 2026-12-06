@@ -46,6 +46,10 @@ func RunService(name string, fn func(ctx context.Context, args []string) error) 
 	return svc.Run(name, &serviceHandler{run: fn})
 }
 
+// exitUntrustedImage is the service-specific exit code of a service that did not
+// start because its program is one a user could change.
+const exitUntrustedImage = 20
+
 // stopAtOnce is the handler of a service that will not run: it reports the
 // service stopped, with the exit code, as soon as the manager asks it to start.
 type stopAtOnce struct{ code uint32 }

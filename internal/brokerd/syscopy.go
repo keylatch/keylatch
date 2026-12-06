@@ -80,21 +80,6 @@ func readProgram(path string) (programImage, error) {
 	return programImage{from: resolved, data: data, sum: sha256.Sum256(data)}, nil
 }
 
-// hashProgram streams the program through SHA-256 without holding it in memory;
-// it opens it as readProgram does and reads it once.
-func hashProgram(path string) (string, error) {
-	f, resolved, err := openRegular(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("read %s: %w", resolved, err)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
 // openRegular resolves path, looks at it before it is opened (so a pipe is never
 // opened), opens it without following a link at its name, and checks that the
 // open file is the one that was looked at.

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,21 @@ type systemctlInspector struct {
 	// hashProgram returns the SHA-256 of a program a unit runs; nil streams it once
 	// from a descriptor opened without following a link at its name.
 	hashProgram func(path string) (string, error)
+}
+
+// hashProgram streams the program through SHA-256 without holding it in memory;
+// it opens it as readProgram does and reads it once.
+func hashProgram(path string) (string, error) {
+	f, resolved, err := openRegular(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("read %s: %w", resolved, err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 var systemctlPaths = []string{"/usr/bin/systemctl", "/bin/systemctl"}

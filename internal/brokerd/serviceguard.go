@@ -5,10 +5,6 @@ import (
 	"fmt"
 )
 
-// exitUntrustedImage is the service-specific exit code of a service that did not
-// start because its program is one a user could change.
-const exitUntrustedImage = 20
-
 // checkHelperImage is the control the broker service applies before it starts a
 // helper service (the secure prompt, the sandbox): the image path the service
 // control manager holds for the helper must name a program only the
