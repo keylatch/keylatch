@@ -104,6 +104,11 @@ func (d DirKeys) PresenceKey(uid uint32) (crypto.PublicKey, error) {
 	}
 	read := d.ReadKey
 	if read == nil {
+		if d.CheckOwner != nil {
+			// A directory that is checked but read by path would check one thing and
+			// read another: it is not used.
+			return nil, errors.New("brokerd: a presence key is not used: the directory is checked but its keys are not read through a checked handle")
+		}
 		read = os.ReadFile
 	}
 	b, err := read(d.PathOf(name))

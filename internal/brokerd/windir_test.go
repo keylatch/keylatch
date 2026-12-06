@@ -85,7 +85,7 @@ func TestPresenceKeyOfAForeignOwnerIsNotUsed(t *testing.T) {
 	assert.False(t, errors.Is(err, ErrNoPresenceKey))
 
 	// A user without a key is still told there is none.
-	other := DirKeys{Dir: dir, NameOf: func(uint32) (string, bool) { return "S-1-5-21-9", true }, CheckOwner: func(string) error { return nil }}
+	other := DirKeys{Dir: dir, NameOf: func(uint32) (string, bool) { return "S-1-5-21-9", true }, CheckOwner: func(string) error { return nil }, ReadKey: os.ReadFile}
 	_, err = other.PresenceKey(2)
 	assert.ErrorIs(t, err, ErrNoPresenceKey)
 }
@@ -107,4 +107,13 @@ func TestVetAdminDirACLAcceptsTheInstallsDescriptorAndRefusesTheRest(t *testing.
 	require.NoError(t, vetAdminDirACL(dir, sidAdminsGroup, true, append(ours, aceFacts{"S-1-5-32-545", 0x1f01ff, true}), svc), "an entry that is only for what is inside does not apply to the directory")
 	require.Error(t, vetAdminDirACL(dir, sidAdminsGroup, false, ours, svc), "inherited permissions")
 	require.Error(t, vetAdminDirACL(dir, "S-1-5-21-1-2-3-1001", true, ours, svc), "a standard user owns it")
+}
+
+func TestADirectoryThatIsCheckedButReadByPathIsNotUsed(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "presence")
+	writePresenceKey(t, dir, "k")
+	keys := DirKeys{Dir: dir, NameOf: func(uint32) (string, bool) { return "k", true }, CheckOwner: func(string) error { return nil }}
+	_, err := keys.PresenceKey(1)
+	require.Error(t, err)
+	assert.False(t, errors.Is(err, ErrNoPresenceKey))
 }
