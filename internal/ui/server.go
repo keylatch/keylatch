@@ -518,13 +518,19 @@ func (s *Server) handleCSRF(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"csrf": token})
 }
 
-// requireSession wraps a handler to enforce the session cookie and proof.
+// maxRequestBody bounds every request body a signed-in route reads. Handlers
+// that expect a small body set a tighter limit of their own.
+const maxRequestBody = 1 << 20
+
+// requireSession wraps a handler to enforce the session cookie and proof, and
+// bounds the request body it may read.
 func (s *Server) requireSession(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := s.session.ValidateRequest(r); err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 		h(w, r)
 	}
 }

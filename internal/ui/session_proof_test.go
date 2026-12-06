@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -150,4 +151,19 @@ func TestBootstrapScriptCarriesNoSecret(t *testing.T) {
 	assert.Contains(t, rec.Header().Get("Content-Type"), "javascript")
 	assert.Contains(t, rec.Body.String(), "sessionStorage.setItem('keylatch.proof'")
 	assert.NotRegexp(t, `[0-9a-f]{32}`, rec.Body.String())
+}
+
+// Every signed-in route reads at most maxRequestBody, whatever its handler does.
+func TestSignedInRoutesBoundTheRequestBody(t *testing.T) {
+	t.Parallel()
+	srv := newGuardedServer(t, proofHost, false)
+	page := signInThroughGuard(t, srv)
+
+	big := `{"approval_ttl_seconds":120,"pad":"` + strings.Repeat("a", maxRequestBody) + `"}`
+	req := page.request(http.MethodPut, "/api/settings", true)
+	req.Body = io.NopCloser(strings.NewReader(big))
+	req.ContentLength = int64(len(big))
+	rec := page.do(srv, req)
+	assert.GreaterOrEqual(t, rec.Code, 400, "an oversized body must be refused: %d", rec.Code)
+	assert.Less(t, rec.Code, 500, "an oversized body is the client's error: %d", rec.Code)
 }
