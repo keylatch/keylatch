@@ -448,6 +448,7 @@ func TestStreamHandler_FirstFrameArrivesBeforeTheUpstreamFinishes(t *testing.T) 
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
+	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 	assert.EqualValues(t, -1, resp.ContentLength)
 
 	buf := make([]byte, len("data: first\n\n"))
@@ -531,6 +532,29 @@ func TestStreamHandler_RefusesUnsupportedEncodingBeforeAnyHeader(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
 	assert.Contains(t, string(body), "upstream_encoding_unsupported")
+	assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+}
+
+// A stream goes out as the frame format the relay split it by, with no
+// parameter or second type from upstream, and browsers are told not to sniff.
+func TestStreamHandler_NamesTheStreamTypeItself(t *testing.T) {
+	for _, tc := range []struct{ upstream, want string }{
+		{"text/event-stream; charset=utf-8", "text/event-stream"},
+		{"application/x-ndjson; profile=x", "application/x-ndjson"},
+		{"application/jsonl", "application/jsonl"},
+	} {
+		g, _, jwtStr := streamGateway(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", tc.upstream)
+			_, _ = io.WriteString(w, "{}\n\n")
+		})
+		resp, err := streamRequest(t, g, jwtStr)
+		require.NoError(t, err)
+		_, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		assert.Equal(t, []string{tc.want}, resp.Header.Values("Content-Type"), tc.upstream)
+		assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"), tc.upstream)
+	}
 }
 
 func TestStreamHandler_NDJSONIsRelayedLineByLine(t *testing.T) {

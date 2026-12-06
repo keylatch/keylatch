@@ -143,7 +143,14 @@ func deriveSessionKey(priv *big.Int, serverPub []byte) ([]byte, error) {
 	return hkdf.Key(sha256.New, shared, nil, "", 16)
 }
 
+// maxSecretServiceValue bounds a value stored in the Secret Service: the values
+// are keys and tokens, far below it.
+const maxSecretServiceValue = 1 << 20
+
 func (ss *secretSession) seal(plain []byte) (secretValue, error) {
+	if len(plain) > maxSecretServiceValue {
+		return secretValue{}, fmt.Errorf("secret service: a value of %d bytes is larger than the %d bytes the store takes", len(plain), maxSecretServiceValue)
+	}
 	block, err := aes.NewCipher(ss.key)
 	if err != nil {
 		return secretValue{}, err

@@ -80,11 +80,7 @@ func streamKindOf(resp *http.Response, rt *route.Route) streamKind {
 	if redact.MaskingProfile(rt.MaskingProfile) == redact.ProfileMetadataOnly {
 		return streamNone
 	}
-	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil {
-		return streamNone
-	}
-	switch mt {
+	switch streamMediaType(resp) {
 	case "text/event-stream":
 		return streamSSE
 	case "application/x-ndjson", "application/jsonl":
@@ -94,6 +90,16 @@ func streamKindOf(resp *http.Response, rt *route.Route) streamKind {
 		return streamLines
 	}
 	return streamNone
+}
+
+// streamMediaType is the media type of the upstream response, without its
+// parameters, or "" when it does not parse.
+func streamMediaType(resp *http.Response) string {
+	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil {
+		return ""
+	}
+	return mt
 }
 
 // frameSplitter finds frame ends in a growing buffer without rescanning.
@@ -577,6 +583,17 @@ func (s *Server) streamResponse(w http.ResponseWriter, clientCtx context.Context
 			w.Header().Add(k, v)
 		}
 	}
+	// The stream goes out as the frame format the relay split it by, named here
+	// and not copied, and a browser is told not to read it as anything else.
+	switch {
+	case kind == streamSSE:
+		w.Header().Set("Content-Type", "text/event-stream")
+	case streamMediaType(resp) == "application/jsonl":
+		w.Header().Set("Content-Type", "application/jsonl")
+	default:
+		w.Header().Set("Content-Type", "application/x-ndjson")
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(resp.StatusCode)
 	cw := &clientWriter{w: w, rc: http.NewResponseController(w), timer: idleTimer, idle: lim.idle}
 	_ = cw.flush()

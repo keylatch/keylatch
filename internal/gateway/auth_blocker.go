@@ -110,6 +110,7 @@ func writeAuthBlockedError(w http.ResponseWriter, code, message string) {
 
 func writeAuthBlockedStatus(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	b, _ := json.Marshal(map[string]string{
 		"error":   code,

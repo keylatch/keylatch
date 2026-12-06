@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -299,6 +300,11 @@ func (in *MacInstaller) ensureBrokerLog(ctx context.Context) error {
 			if !uok || !gok {
 				return fmt.Errorf("the broker's log /%s: read the ids of %s", macBrokerLog, MacAccount)
 			}
+			// Chown takes an int, which holds any id up to MaxInt32 on every
+			// platform; the broker's account is never given a larger one.
+			if uid > math.MaxInt32 || gid > math.MaxInt32 {
+				return fmt.Errorf("the broker's log /%s: the ids %d:%d of %s are out of range", macBrokerLog, uid, gid, MacAccount)
+			}
 			own = func(f *os.File) error { return f.Chown(int(uid), int(gid)) }
 		}
 	}
@@ -356,7 +362,7 @@ func (in *MacInstaller) ensureAccount(ctx context.Context, run func(string, ...s
 	if err != nil {
 		return err
 	}
-	sid := strconv.Itoa(id)
+	sid := strconv.FormatUint(uint64(id), 10)
 	for _, c := range [][]string{
 		{".", "-create", "/Groups/" + MacAccount},
 		{".", "-create", "/Groups/" + MacAccount, "PrimaryGroupID", sid},
@@ -394,20 +400,20 @@ func (in *MacInstaller) brokerGID(run func(string, ...string) ([]byte, error)) (
 
 // freeServiceID returns the lowest id in the service range that no listed user
 // or group holds. Each listing is "name id" per line.
-func freeServiceID(users, groups string) (int, error) {
-	taken := map[int]bool{}
+func freeServiceID(users, groups string) (uint32, error) {
+	taken := map[uint32]bool{}
 	for _, listing := range []string{users, groups} {
 		for _, line := range strings.Split(listing, "\n") {
 			f := strings.Fields(line)
 			if len(f) < 2 {
 				continue
 			}
-			if n, err := strconv.Atoi(f[len(f)-1]); err == nil {
-				taken[n] = true
+			if n, err := strconv.ParseUint(f[len(f)-1], 10, 32); err == nil {
+				taken[uint32(n)] = true
 			}
 		}
 	}
-	for id := macFirstSvcID; id <= macLastSvcID; id++ {
+	for id := uint32(macFirstSvcID); id <= macLastSvcID; id++ {
 		if !taken[id] {
 			return id, nil
 		}

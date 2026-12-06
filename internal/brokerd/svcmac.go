@@ -298,7 +298,7 @@ func (m MacServices) createAccount(ctx context.Context, account string) error {
 	if err != nil {
 		return err
 	}
-	sid := strconv.Itoa(id)
+	sid := strconv.FormatUint(uint64(id), 10)
 	for _, c := range [][]string{
 		{".", "-create", "/Groups/" + account},
 		{".", "-create", "/Groups/" + account, "PrimaryGroupID", sid},
@@ -343,14 +343,14 @@ func (m MacServices) listIDs(ctx context.Context) (users, groups string, err err
 
 // idHolders counts the entries of a "name id" listing, other than name, that
 // hold id.
-func idHolders(listing string, id int, name string) int {
+func idHolders(listing string, id uint32, name string) int {
 	n := 0
 	for _, line := range strings.Split(listing, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 2 || f[0] == name {
 			continue
 		}
-		if v, err := strconv.Atoi(f[len(f)-1]); err == nil && v == id {
+		if v, err := strconv.ParseUint(f[len(f)-1], 10, 32); err == nil && uint32(v) == id {
 			n++
 		}
 	}
@@ -499,7 +499,7 @@ func (m *macInspector) accountUID(ctx context.Context, account string) (uint32, 
 	if err != nil {
 		return 0, fmt.Errorf("list accounts: %w", err)
 	}
-	if idHolders(string(list), int(n), account) > 0 {
+	if idHolders(string(list), uint32(n), account) > 0 {
 		return 0, fmt.Errorf("the id %d of %s is held by another account too; a release could not tell them apart", n, account)
 	}
 	return uint32(n), nil

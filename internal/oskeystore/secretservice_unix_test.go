@@ -478,3 +478,13 @@ func TestPurposeMappingIsStable(t *testing.T) {
 	got := []string{purposeFor(ServiceVaultIdentity), purposeFor(ServiceSecret), purposeFor(ServiceFileKEK), purposeFor(ServiceGatewayCredential), purposeFor("x")}
 	assert.True(t, slices.Equal(got, []string{"kek", "secret", "file-kek", "gateway-credential", "x"}))
 }
+
+// A value larger than the store takes is refused before it is sealed or sent.
+func TestSecretService_RefusesAValueLargerThanTheStoreTakes(t *testing.T) {
+	f := newFakeService()
+	err := f.store().Set(ctx, ServiceVaultIdentity, "vault-01", make([]byte, maxSecretServiceValue+1))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "larger than")
+	assert.Empty(t, f.items)
+	require.NoError(t, f.store().Set(ctx, ServiceVaultIdentity, "vault-01", make([]byte, maxSecretServiceValue)))
+}

@@ -36,6 +36,7 @@ type errorResponse struct {
 // writeError writes a JSON error response with code and message.
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	b, _ := json.Marshal(errorResponse{Error: code, Message: message})
 	_, _ = w.Write(b)
@@ -275,6 +276,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 					RetryAfterSeconds: int(exceeded.RetryAfter / time.Second),
 				}
 				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
 				w.Header().Set("Retry-After", retryAfterHeader(exceeded.RetryAfter))
 				w.WriteHeader(http.StatusTooManyRequests)
 				rb, _ := json.Marshal(receipt)
@@ -546,6 +548,9 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 			w.Header().Add(k, v)
 		}
 	}
+	// The body is the upstream's, with the upstream's type; a browser that
+	// reaches the gateway is told not to read it as another type.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(redactedBody) //nolint:gosec // G705: body is run through redact.Body which strips secrets; this is an API gateway, not an HTML context
 }
