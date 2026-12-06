@@ -521,7 +521,12 @@ Rewrite the broker's service files from this CLI, keep its device root and
 state, restart the broker and the sandbox helper so they run the installed
 binaries, and check that the broker answers with this CLI's version. The
 programs themselves (keylatchd and keylatch) come from your package or archive:
-install the new ones first. Run it together with every CLI upgrade: a new CLI
+install the new ones first. On macOS and Windows the upgrade copies the running
+keylatch and the keylatchd beside it over the copies setup made in the system
+location, so run it from the new install (after brew upgrade, through
+"$(brew --prefix)/bin/keylatch"). Linux units enrolled for service credentials
+pin the programs they run: after a package upgrade changes one, enroll the unit
+again. Run it together with every CLI upgrade: a new CLI
 that talks to an older broker sends requests the broker does not know.
 
 The upgrade never goes through the broker's socket, so it works on a broker whose
