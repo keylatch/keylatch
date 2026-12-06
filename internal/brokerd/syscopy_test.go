@@ -312,6 +312,8 @@ type progHost struct {
 	stopped []string
 	// untrusted is a path prefix CheckTrusted refuses.
 	untrusted string
+	// refuseOnce lists paths CheckTrusted refuses the first time it is asked.
+	refuseOnce map[string]bool
 }
 
 func (h *progHost) Binary(string) (string, error) { return h.daemon, nil }
@@ -337,6 +339,10 @@ func (h *progHost) SetServiceImage(name, exe string, _ []string) error {
 func (h *progHost) CheckTrusted(p string) error {
 	if h.untrusted != "" && strings.HasPrefix(p, h.untrusted) {
 		return errors.New("a user can change it")
+	}
+	if h.refuseOnce[p] {
+		delete(h.refuseOnce, p)
+		return errors.New("its owner is the administrator's own account")
 	}
 	return nil
 }
@@ -413,6 +419,31 @@ func TestWindowsInstallCopiesNothingWhenTheRunningProgramIsTheSystemCopy(t *test
 	_, marked := readCopyMarker(host.dir, windowsPrograms)
 	assert.False(t, marked)
 	assert.NotContains(t, out.String(), "copied ")
+}
+
+// An administrator unpacked the programs into the Program Files folder: they are
+// there, but owned by that administrator's account, so they are copied over
+// themselves with the protected owner and DACL.
+func TestWindowsInstallSecuresProgramsUnpackedIntoProgramFiles(t *testing.T) {
+	host := newProgHost(t)
+	host.self = writeSource(t, host.dir, "keylatch.exe", "unpacked keylatch")
+	host.daemon = writeSource(t, host.dir, "keylatchd.exe", "unpacked keylatchd")
+	host.refuseOnce = map[string]bool{host.self: true}
+	var out bytes.Buffer
+	in := &WindowsInstaller{Host: host, Run: &scriptRunner{}, StateRoot: filepath.Join(t.TempDir(), "keylatch"), Out: &out}
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "unpacked keylatch", readFile(t, host.self))
+	assert.Equal(t, "unpacked keylatchd", readFile(t, host.daemon))
+	var secured []string
+	for _, p := range host.secured {
+		secured = append(secured, strings.SplitN(filepath.Base(p), ".new-", 2)[0])
+	}
+	assert.Subset(t, secured, []string{".keylatch.exe", ".keylatchd.exe"}, "both programs were written again through a secured handle")
+	assert.Contains(t, out.String(), "copied ")
+	for n, exe := range host.images {
+		assert.Equal(t, host.daemon, exe, n)
+	}
 }
 
 func TestWindowsInstallRefusesASourceThatIsNotARegularFile(t *testing.T) {
@@ -884,10 +915,19 @@ func macLogInstaller(t *testing.T) *MacInstaller {
 	return in
 }
 
+// recordLogOwner stands for giving the log to the broker's account, which an
+// unprivileged test cannot do: it records the file it was given.
+func recordLogOwner(owned *[]string) func(*os.File) error {
+	return func(f *os.File) error {
+		*owned = append(*owned, f.Name())
+		return nil
+	}
+}
+
 func TestMacInstallMakesTheBrokerLogInVarLogAndRemovesTheOldOne(t *testing.T) {
 	in := macLogInstaller(t)
 	var owned []string
-	in.SystemOwnFile = chmodOwn(&owned)
+	in.ownLog = recordLogOwner(&owned)
 	state := filepath.Join(in.Root, macStateDir)
 	require.NoError(t, os.MkdirAll(filepath.Join(state, "run"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(state, "run", "broker.log"), []byte("old run log"), 0o644))
@@ -899,8 +939,8 @@ func TestMacInstallMakesTheBrokerLogInVarLogAndRemovesTheOldOne(t *testing.T) {
 	info, err := os.Lstat(log)
 	require.NoError(t, err)
 	assert.True(t, info.Mode().IsRegular())
-	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
-	assert.Contains(t, owned, log, "given to the system through its descriptor")
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	assert.Equal(t, []string{log}, owned, "given to the broker's account through its descriptor")
 	assert.Empty(t, readFile(t, log), "nothing was moved into it")
 	assert.NoFileExists(t, filepath.Join(state, "broker.log"), "the property list names the log in /var/log, so the old one goes")
 	assert.NoDirExists(t, filepath.Join(state, "run"))
@@ -915,7 +955,7 @@ func TestMacInstallRefusesADirectoryAtTheOldLog(t *testing.T) {
 	assert.Contains(t, err.Error(), "is a directory")
 }
 
-func TestMacInstallReplacesALogRootDoesNotOwnWithoutChowningIt(t *testing.T) {
+func TestMacInstallReplacesALogAnotherAccountOwnsWithoutChowningIt(t *testing.T) {
 	in := macLogInstaller(t)
 	log := filepath.Join(in.Root, macBrokerLog)
 	require.NoError(t, os.MkdirAll(filepath.Dir(log), 0o755))
@@ -927,9 +967,9 @@ func TestMacInstallReplacesALogRootDoesNotOwnWithoutChowningIt(t *testing.T) {
 	t.Cleanup(func() { _ = planted.Close() })
 	before, err := planted.Stat()
 	require.NoError(t, err)
-	in.rootOwns = func(uint32) bool { return false } // the file belongs to someone else
+	in.logOwners = func(uint32) bool { return false } // the file belongs to someone else
 	var owned []string
-	in.SystemOwnFile = chmodOwn(&owned)
+	in.ownLog = recordLogOwner(&owned)
 	_, err = in.Install(context.Background())
 	require.NoError(t, err)
 	after, err := os.Stat(log)
@@ -942,8 +982,8 @@ func TestMacInstallReplacesALogRootDoesNotOwnWithoutChowningIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before.Mode().Perm(), still.Mode().Perm(), "the planted file's mode was not changed")
 	assert.Empty(t, readFile(t, log))
-	assert.Equal(t, os.FileMode(0o644), after.Mode().Perm())
-	assert.Equal(t, []string{log}, owned[len(owned)-1:], "only the new file was given to the system")
+	assert.Equal(t, os.FileMode(0o600), after.Mode().Perm())
+	assert.Equal(t, []string{log}, owned, "only the new file was given to the broker's account")
 }
 
 func TestMacInstallKeepsAnExistingBrokerLogAndRefusesALinkAtItsName(t *testing.T) {
@@ -955,7 +995,7 @@ func TestMacInstallKeepsAnExistingBrokerLogAndRefusesALinkAtItsName(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, "earlier output", readFile(t, log))
 	info, _ := os.Stat(log)
-	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 
 	in = macLogInstaller(t)
 	log = filepath.Join(in.Root, macBrokerLog)

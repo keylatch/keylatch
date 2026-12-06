@@ -10,6 +10,12 @@ import (
 	"syscall"
 )
 
+// createProgramFile creates path, which must not exist, for writing a copy, and
+// does not follow a link at its name.
+func createProgramFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: a new name in the system directory
+}
+
 // ownSystemFile gives the open file to root and the group with id 0 (wheel on
 // macOS) and sets its mode, on the descriptor and not on a path a user could swap.
 func ownSystemFile(f *os.File, mode os.FileMode) error {
@@ -142,12 +148,13 @@ func chmodChecked(path string, mode os.FileMode, dir bool, uidOK func(uint32) bo
 // errForeignOwner marks an entry that another account owns.
 var errForeignOwner = errors.New("it is owned by an account the installer does not expect")
 
-// ensureRootLog makes the broker's log at path, or keeps the one that is there: a
-// regular file with one name, owned by root, at mode 0644. A file that another
-// account owns is removed and made again (never handed to root with chown: it is
-// a name in root's directory that was not root's to make). It never follows a
-// link and refuses whatever else the name holds.
-func ensureRootLog(path string, own func(f *os.File, mode os.FileMode) error, rootOwns func(uint32) bool) error {
+// ensureAccountLog makes the broker's log at path, or keeps the one that is there:
+// a regular file with one name, owned by an account keep accepts. A file that
+// another account owns is removed and made again (never taken over with chown:
+// it is a name in root's directory that was not that account's to make). The file
+// is set to mode 0600 and handed to the broker's account through its descriptor.
+// It never follows a link and refuses whatever else the name holds.
+func ensureAccountLog(path string, keep func(uint32) bool, own func(f *os.File) error) error {
 	var f *os.File
 	for attempt := 0; f == nil; attempt++ {
 		var err error
@@ -155,7 +162,7 @@ func ensureRootLog(path string, own func(f *os.File, mode os.FileMode) error, ro
 		switch {
 		case err == nil:
 		case errors.Is(err, os.ErrExist) && attempt == 0:
-			f, err = openEntry(path, false, rootOwns)
+			f, err = openEntry(path, false, keep)
 			if errors.Is(err, errForeignOwner) {
 				if rerr := os.Remove(path); rerr != nil {
 					return rerr
@@ -169,7 +176,13 @@ func ensureRootLog(path string, own func(f *os.File, mode os.FileMode) error, ro
 		}
 	}
 	defer func() { _ = f.Close() }()
-	return own(f, 0o644)
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	if own == nil {
+		return nil
+	}
+	return own(f)
 }
 
 // createNoFollow creates path, which must not exist (nor be a link, dangling or

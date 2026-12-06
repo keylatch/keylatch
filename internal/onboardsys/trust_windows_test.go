@@ -1,6 +1,8 @@
 package onboardsys
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,24 +21,31 @@ func descriptor(t *testing.T, sddl string) *windows.SECURITY_DESCRIPTOR {
 func TestAdminOnlyDescriptor(t *testing.T) {
 	cases := map[string]struct {
 		sddl string
-		want bool
+		// says is part of the reason a refused descriptor gives; empty when it passes.
+		says string
 	}{
-		"administrators and system":      {"O:BAD:(A;;FA;;;SY)(A;;FA;;;BA)", true},
-		"users may read and run":         {"O:BAD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)", true},
-		"users may write":                {"O:BAD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FW;;;BU)", false},
-		"users may append":               {"O:BAD:(A;;0x4;;;BU)", false},
-		"users may delete":               {"O:BAD:(A;;SD;;;BU)", false},
-		"users may change permissions":   {"O:BAD:(A;;WD;;;BU)", false},
-		"authenticated users full":       {"O:BAD:(A;;FA;;;AU)", false},
-		"everyone generic all":           {"O:BAD:(A;;GA;;;WD)", false},
-		"a user owns it":                 {"O:BUD:(A;;FA;;;SY)(A;;FA;;;BA)", false},
-		"inherit only entry is not mine": {"O:BAD:(A;OICIIO;FA;;;BU)(A;;FA;;;SY)", true},
-		"a deny entry changes nothing":   {"O:BAD:(D;;FW;;;BU)(A;;FA;;;SY)", true},
-		"no DACL":                        {"O:BA", false},
+		"administrators and system":      {"O:BAD:(A;;FA;;;SY)(A;;FA;;;BA)", ""},
+		"users may read and run":         {"O:BAD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)", ""},
+		"users may write":                {"O:BAD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FW;;;BU)", "entry 2 of its access list lets"},
+		"users may append":               {"O:BAD:(A;;0x4;;;BU)", "S-1-5-32-545"},
+		"users may delete":               {"O:BAD:(A;;SD;;;BU)", "rights 0x10000"},
+		"users may change permissions":   {"O:BAD:(A;;WD;;;BU)", "rights 0x40000"},
+		"authenticated users full":       {"O:BAD:(A;;FA;;;AU)", "S-1-5-11"},
+		"everyone generic all":           {"O:BAD:(A;;GA;;;WD)", "S-1-1-0"},
+		"a user owns it":                 {"O:BUD:(A;;FA;;;SY)(A;;FA;;;BA)", "its owner is"},
+		"inherit only entry is not mine": {"O:BAD:(A;OICIIO;FA;;;BU)(A;;FA;;;SY)", ""},
+		"a deny entry changes nothing":   {"O:BAD:(D;;FW;;;BU)(A;;FA;;;SY)", ""},
+		"no DACL":                        {"O:BA", "no access list"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, adminOnlyDescriptor(descriptor(t, tc.sddl)))
+			err := adminOnlyDescriptor(descriptor(t, tc.sddl))
+			if tc.says == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.says)
 		})
 	}
 }
@@ -57,4 +66,14 @@ func TestTrustedExecutable_RefusesAProgramOutsideProgramFiles(t *testing.T) {
 	_, ok := TrustedExecutable(`C:\Users\agent\keylatch.exe`)
 
 	assert.False(t, ok)
+}
+
+func TestCheckTrustedExecutable_SaysWhyItRefuses(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "keylatchd.exe")
+	require.NoError(t, os.WriteFile(exe, []byte("x"), 0o600))
+
+	_, err := CheckTrustedExecutable(exe)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not under")
 }

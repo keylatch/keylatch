@@ -38,6 +38,22 @@ func replaceProgram(tmp, dest string) error {
 	return nil
 }
 
+// createProgramFile creates path, which must not exist, for writing a copy. The
+// handle also holds the rights to change the file's owner and DACL, which
+// SecureProgramFile sets through it; a handle os.OpenFile returns has write
+// access only, and the system refuses to change the security through it.
+func createProgramFile(path string) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.WRITE_DAC|windows.WRITE_OWNER, 0, nil, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "create", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(h), path), nil
+}
+
 // sidAdministrators is the Administrators group.
 const sidAdministrators = "S-1-5-32-544"
 

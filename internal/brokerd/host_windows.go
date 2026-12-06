@@ -45,10 +45,8 @@ func (windowsHost) SecureProgramFile(f *os.File) error { return SecureProgramFil
 
 // CheckTrusted is the check the service makes of its own program when it starts.
 func (windowsHost) CheckTrusted(path string) error {
-	if _, ok := onboardsys.TrustedExecutable(path); !ok {
-		return errors.New(path + " is not under Program Files, or a user can change it or a folder above it")
-	}
-	return nil
+	_, err := onboardsys.CheckTrustedExecutable(path)
+	return err
 }
 
 func (windowsHost) SecureProgramDir(path string) error { return SecureProgramDir(path) }

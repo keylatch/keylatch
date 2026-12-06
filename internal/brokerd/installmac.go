@@ -51,10 +51,11 @@ const (
 	macLibexec        = "usr/local/libexec/keylatch"
 	macBinDir         = "usr/local/bin"
 	macStateDir       = "var/db/keylatch"
-	// macBrokerLog is the broker's log. It is in /var/log, which only root can write,
-	// and not in the state directory the broker's account owns: launchd, as root,
-	// opens the file the property list names, and an account that owns the
-	// directory could plant a link there. The installer makes the file itself.
+	// macBrokerLog is the broker's log. launchd opens it as the broker's account,
+	// so that account owns the file; it is in /var/log, which only root can write,
+	// so the account can write its log but cannot put a link or another file in
+	// its place, and the root installer never meets a name the account made. The
+	// installer makes the file itself.
 	macBrokerLog  = "var/log/keylatch-broker.log"
 	macFirstSvcID = 300
 	macLastSvcID  = 399
@@ -98,9 +99,12 @@ type MacInstaller struct {
 	// uidOK says whether a file under the state directory has the owner the
 	// installer expects (root, or the broker's account); nil accepts any.
 	uidOK func(uid uint32) bool
-	// rootOwns says whether root owns a uid; nil is uid 0 on a real root and any
-	// owner on a test root.
-	rootOwns func(uid uint32) bool
+	// logOwners says whether the broker's log may keep the owner it has; nil is
+	// root or the broker's account on a real root and any owner on a test root.
+	logOwners func(uid uint32) bool
+	// ownLog gives the open log to the broker's account; nil is the real thing on
+	// a real root and nothing on a test root.
+	ownLog func(f *os.File) error
 }
 
 func (in *MacInstaller) path(rel string) string { return filepath.Join(in.Root, rel) }
@@ -181,7 +185,7 @@ func (in *MacInstaller) Install(ctx context.Context) (res InstallResult, err err
 	if err := in.leaveOldRunDir(state); err != nil {
 		return res, err
 	}
-	if err := in.ensureBrokerLog(); err != nil {
+	if err := in.ensureBrokerLog(ctx); err != nil {
 		return res, err
 	}
 	if err := in.migrateKeychainRoot(state, run); err != nil {
@@ -279,19 +283,29 @@ func (in *MacInstaller) accountOwners(ctx context.Context) func(uint32) bool {
 	return func(u uint32) bool { return u == 0 || (ok && u == uid) }
 }
 
-// ensureBrokerLog makes the log launchd opens for the broker's output: a regular
-// file of root's, not linked to anything else, that the broker's account cannot
-// replace because /var/log is root's. A name that holds anything else is refused.
-func (in *MacInstaller) ensureBrokerLog() error {
-	own := in.copier().ownFile
-	rootOwns := in.rootOwns
-	if rootOwns == nil && in.Root == "/" {
-		rootOwns = func(uid uint32) bool { return uid == 0 }
+// ensureBrokerLog makes the log launchd opens for the broker's output, as the
+// broker's account: a regular file with one name, owned by that account at mode
+// 0600, in /var/log, which is root's, so the account cannot replace it. A file
+// another account owns is made again; a name that holds anything else is refused.
+func (in *MacInstaller) ensureBrokerLog(ctx context.Context) error {
+	keep, own := in.logOwners, in.ownLog
+	if in.Root == "/" {
+		if keep == nil {
+			keep = in.uidOK
+		}
+		if own == nil {
+			uid, uok := macNumber(ctx, in.Run, "/Users/"+MacAccount, "UniqueID")
+			gid, gok := macNumber(ctx, in.Run, "/Users/"+MacAccount, "PrimaryGroupID")
+			if !uok || !gok {
+				return fmt.Errorf("the broker's log /%s: read the ids of %s", macBrokerLog, MacAccount)
+			}
+			own = func(f *os.File) error { return f.Chown(int(uid), int(gid)) }
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(in.path(macBrokerLog)), 0o755); err != nil { //nolint:gosec // G301: /var/log
 		return err
 	}
-	if err := ensureRootLog(in.path(macBrokerLog), own, rootOwns); err != nil {
+	if err := ensureAccountLog(in.path(macBrokerLog), keep, own); err != nil {
 		return fmt.Errorf("the broker's log /%s: %w", macBrokerLog, err)
 	}
 	return nil
