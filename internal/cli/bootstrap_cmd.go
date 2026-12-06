@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/bootstrap"
@@ -69,13 +68,13 @@ older install into the keyring.`,
 			})
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "bootstrap: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			if !dryRun {
 				if _, polErr := ensureDefaultPolicy(); polErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "bootstrap: default-deny policy: %v\n", polErr)
-					os.Exit(1)
+					return reported(1, polErr)
 				}
 			}
 
@@ -83,7 +82,7 @@ older install into the keyring.`,
 				b, marshalErr := bootstrap.RenderJSON(plan)
 				if marshalErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "bootstrap: marshal: %v\n", marshalErr)
-					os.Exit(1)
+					return reported(1, marshalErr)
 				}
 				fmt.Fprintln(c.OutOrStdout(), string(b))
 			} else {

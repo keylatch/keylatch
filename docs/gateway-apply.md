@@ -123,9 +123,9 @@ than position:
 - connections.github-app.mint_policy.max_ttl = "1h0m0s"
 ```
 
-## Adding a proxy host
+## Adding a host to the placeholder listener
 
-The proxy CA is name-constrained to the configured hosts. When the file adds a host, apply
+The listener's CA is name-constrained to the configured hosts. When the file adds a host, apply
 says so: remove `proxy-ca.pem` and `proxy-ca.key` in the gateway directory and re-trust the new
 CA in guests if `keylatch gateway status` reports a mismatch.
 

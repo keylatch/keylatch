@@ -90,8 +90,7 @@ Exit codes:
 				cwd, err := os.Getwd()
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "init ci: get cwd: %v\n", err)
-					os.Exit(exitcode.OperationFailed)
-					return nil
+					return reported(exitcode.OperationFailed, err)
 				}
 				target = filepath.Join(cwd, "keylatch.yaml")
 			}
@@ -105,16 +104,14 @@ Exit codes:
 					// Write the skeleton.
 					if err := os.WriteFile(target, []byte(keylatchYAMLSkeleton), 0o600); err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "init ci: write %s: %v\n", target, err)
-						os.Exit(exitcode.OperationFailed)
-						return nil
+						return reported(exitcode.OperationFailed, err)
 					}
 					fmt.Fprintf(c.OutOrStdout(), "  Written: %s\n", target)
 				}
 			} else {
 				if err := os.WriteFile(target, []byte(keylatchYAMLSkeleton), 0o600); err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "init ci: write %s: %v\n", target, err)
-					os.Exit(exitcode.OperationFailed)
-					return nil
+					return reported(exitcode.OperationFailed, err)
 				}
 				fmt.Fprintf(c.OutOrStdout(), "  Written: %s\n", target)
 			}
@@ -124,23 +121,20 @@ Exit codes:
 				cwd, err := os.Getwd()
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "init ci: get cwd: %v\n", err)
-					os.Exit(exitcode.OperationFailed)
-					return nil
+					return reported(exitcode.OperationFailed, err)
 				}
 				wfPath := filepath.Join(cwd, githubActionsWorkflowPath)
 				wfDir := filepath.Dir(wfPath)
 				if err := os.MkdirAll(wfDir, 0o750); err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "init ci: mkdir %s: %v\n", wfDir, err)
-					os.Exit(exitcode.OperationFailed)
-					return nil
+					return reported(exitcode.OperationFailed, err)
 				}
 				if _, statErr := os.Stat(wfPath); statErr == nil && !force {
 					fmt.Fprintf(c.OutOrStdout(), "  %s already exists — skipping (pass --force to overwrite)\n", wfPath)
 				} else {
 					if err := os.WriteFile(wfPath, []byte(githubActionsSnippet), 0o600); err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "init ci: write %s: %v\n", wfPath, err)
-						os.Exit(exitcode.OperationFailed)
-						return nil
+						return reported(exitcode.OperationFailed, err)
 					}
 					fmt.Fprintf(c.OutOrStdout(), "  Written: %s\n", wfPath)
 				}

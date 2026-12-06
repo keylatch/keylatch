@@ -190,7 +190,7 @@ func printIdentityReport(stdout io.Writer, report kek.IdentityReport) {
 	}
 }
 
-const restoreIdentityDoc = "docs/backends/file.md#restoring-the-vault-identity"
+const restoreIdentityDoc = "docs/backup.md#restoring-the-vault-identity"
 
 // vaultIdentityCheck accepts a stored value only when it opens the vault keyring whose reference names the account.
 func vaultIdentityCheck(env llmcontext.Lookup) kek.IdentityCheck {

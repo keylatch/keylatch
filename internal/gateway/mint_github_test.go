@@ -19,6 +19,7 @@ import (
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/gateway/token"
 )
@@ -74,6 +75,8 @@ type mintHarness struct {
 	gh      *fakeGitHub
 	jwt     string
 	noCapJW string
+	// mintAs is a mint-capable token issued to the given caller kind.
+	mintAs func(kind callerkind.Kind, llm bool) string
 }
 
 func newMintHarness(t *testing.T, policy *config.GitHubAppMintPolicy, withAudit bool) *mintHarness {
@@ -139,7 +142,14 @@ func newMintHarnessInfo(t *testing.T, policy *config.GitHubAppMintPolicy, withAu
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &mintHarness{srv: srv, gh: gh, jwt: mintJWT(MintGitHubCapability), noCapJW: mintJWT("openrouter.chat_completion")}
+	mintAs := func(kind callerkind.Kind, llm bool) string {
+		j, _, err := token.Mint(token.TokenSpec{Actor: "vm", Capabilities: []string{MintGitHubCapability}, TTL: time.Hour, SigningKey: signing, StorePath: storePath, Caller: kind, LLMSession: llm})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	return &mintHarness{srv: srv, gh: gh, jwt: mintJWT(MintGitHubCapability), noCapJW: mintJWT("openrouter.chat_completion"), mintAs: mintAs}
 }
 
 func (h *mintHarness) post(bearer, body string) *httptest.ResponseRecorder {
@@ -245,6 +255,36 @@ func TestMintGitHub_AdministrationDeniedEvenWhenPolicyAllowsIt(t *testing.T) {
 	}
 	if len(h.gh.posts) != 0 {
 		t.Error("GitHub must not be asked for administration")
+	}
+}
+
+// The caller kind the policy checks is the token's own: an agent session does
+// not mint, whatever the policy lists, and the denial is audited.
+func TestMintGitHub_RefusesAgentCallers(t *testing.T) {
+	p := &config.GitHubAppMintPolicy{
+		AllowRepos:        []string{"octo/app"},
+		PermissionCeiling: testMintPolicy.PermissionCeiling,
+	}
+	h := newMintHarness(t, p, true)
+	for name, bearer := range map[string]string{
+		"agent kind":  h.mintAs(callerkind.Agent, false),
+		"llm session": h.mintAs(callerkind.Host, true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := h.post(bearer, `{"repository":"octo/app"}`)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("got %d %s, want 403", w.Code, w.Body.String())
+			}
+			if strings.Contains(w.Body.String(), fakeInstallationToken) {
+				t.Fatal("refusal leaked a token")
+			}
+		})
+	}
+	if len(h.gh.posts) != 0 {
+		t.Errorf("GitHub was called %d times for an agent", len(h.gh.posts))
+	}
+	if w := h.post(h.mintAs(callerkind.Service, false), `{"repository":"octo/app"}`); w.Code != http.StatusOK {
+		t.Fatalf("a service token = %d %s, want 200", w.Code, w.Body.String())
 	}
 }
 

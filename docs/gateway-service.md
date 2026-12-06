@@ -113,7 +113,7 @@ boot. When the operator config selects the `file` vault, the unit waits 300 seco
 gateway that exited, so a keychain prompt nobody answers does not come back every few seconds; a LaunchAgent
 installed earlier changes only after `keylatch gateway up --service` is run again. A gateway on the `file` vault asks for the login keychain
 password at each start, in your login session; a gateway nobody sits at should use
-`KEYLATCH_AGE_IDENTITY` instead, as described in [the file backend](backends/file.md). A gateway on the
+`KEYLATCH_AGE_IDENTITY` instead, as described in [Vault credentials](vaults/index.md#vault-credentials). A gateway on the
 `keychain` vault never loads the vault identity. macOS has no `systemd-creds`: a
 `--backend-credential <cred-name>=<ENV_VAR>` secret is read at start from the login Keychain, as described next.
 
@@ -180,11 +180,11 @@ Backends other than 1Password get a decrypt-only verdict. A failed check at star
 does not stop the gateway, so a boot before the network is up recovers on its own. Boot start
 stays the default with `loginctl enable-linger "$USER"`.
 
-## GitHub through the proxy: the sandbox holds no GitHub token
+## GitHub through the placeholder listener: the sandbox holds no GitHub token
 
-One or more proxy listeners (`connections.<name>.proxy.github[]`) add an intercepting CONNECT
-proxy to the gateway process. The sandbox or VM sends git and `gh` traffic for the GitHub hosts
-through it. The proxy terminates TLS with its own CA, checks the route, owner and repository,
+One or more placeholder listeners (`connections.<name>.proxy.github[]`) add an intercepting CONNECT
+listener to the gateway process. The sandbox or VM sends git and `gh` traffic for the GitHub hosts
+through it. The listener terminates TLS with its own CA, checks the route, owner and repository,
 **removes the caller's `Authorization`** and injects a GitHub App installation token that never
 leaves the host. It shares the gateway's vault key, backend credential and audit log, which is why
 it runs in the same process and unit.
@@ -235,7 +235,7 @@ it runs in the same process and unit.
   `/installation` and `/applications` are refused, as are encoded or non-canonical paths.
 - Redirects from GitHub go back to the caller; the proxy never replays the token elsewhere. A
   request inside a tunnel whose `Host` names another host is refused with 421, and a token that
-  GitHub echoes in a header or body is masked. See [the proxy guarantees](proxy.md#what-the-proxy-guarantees).
+  GitHub echoes in a header or body is masked. See [Placeholder mode](modes/placeholder.md).
 - Callers must come from `allow_source` (checked before authentication) and present the proxy
   token. A non-loopback listener is refused without `allow_source`.
 - Every mint is audited (`mint`, `via: proxy`, owner and host) and every denial too. The token is
@@ -320,7 +320,7 @@ no tokens, keys, secret file paths or vault references:
 ```json
 {
   "schema": 1,
-  "version": "0.9.0",
+  "version": "<release version>",
   "listen": "10.0.2.2:7878",
   "allow_source": ["10.0.2.0/24"],
   "allow_any_source": false,

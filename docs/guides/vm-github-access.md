@@ -1,19 +1,19 @@
 ---
-title: Give a VM agent GitHub access through the keylatch proxy
-description: Let an agent in a VM clone, push and open pull requests on GitHub while the VM holds no GitHub token, using the gateway's GitHub App proxy and a self-renewing session token.
+title: Give a VM agent GitHub access through the placeholder listener
+description: Let an agent in a VM clone, push and open pull requests on GitHub while the VM holds no GitHub token, using the gateway's placeholder listener and a self-renewing session token.
 ---
 
-# Give a VM agent GitHub access through the keylatch proxy
+# Give a VM agent GitHub access through the placeholder listener
 
-An agent in a VM needs `git clone`, `git push` and `gh pr create`, but the VM should not hold a GitHub token. The gateway on the host runs a GitHub App proxy: the VM sends its GitHub traffic through it, the proxy removes whatever `Authorization` the client sent and adds a short-lived GitHub App installation token that never leaves the host. The VM holds only a gateway session token that names what it may do, expires, renews itself and can be revoked by name.
+An agent in a VM needs `git clone`, `git push` and `gh pr create`, but the VM should not hold a GitHub token. The gateway on the host runs a placeholder listener for a GitHub App: the VM sends its GitHub traffic through it, the listener removes whatever `Authorization` the client sent and adds a short-lived GitHub App installation token that never leaves the host. The VM holds only a gateway session token that names what it may do, expires, renews itself and can be revoked by name.
 
-This is the placeholder listener, a listener of the gateway process: the network form of the placeholder runtime for a machine that reaches a remote gateway. It is not a separate command and not the local placeholder session keylatchd serves (see [runtime modes](../runtime-modes.md) and [the proxy reference](../proxy.md)).
+The placeholder listener is a listener of the gateway process: the network form of the `placeholder` mode for a machine that reaches a remote gateway. It is not a separate command and not the local placeholder session that `keylatchd` serves (see [Modes](../runtime-modes.md) and [Placeholder mode](../modes/placeholder.md#the-placeholder-listener)).
 
 ## What you need
 
 - A Linux host that runs the VM, with `keylatch` installed by any path in [installation](../installation.md). The service steps use systemd user units; on another host run `keylatch gateway up` in a terminal instead.
 - A GitHub App installed on the account that owns the repositories, with its App ID, a private key (PEM) and the installation ID for each account.
-- A backend that holds the key, set up with `keylatch setup` (see the [quickstart](../quickstart.md)).
+- A backend that holds the key, set up with `keylatch setup` (see [Onboarding](../get-started/onboarding.md)).
 - A VM that reaches the host over a host-only bridge. The examples use `10.0.2.2` as the host's address on that bridge and `10.0.2.0/24` as the VM subnet.
 
 Replace these placeholders everywhere they appear: `octo` (the GitHub account that owns the repositories), `octo/app` and `octo/tools` (repositories), `123456` (App ID), `7654321` (installation ID), `devbox` (the guest's name), `10.0.2.2` and `10.0.2.0/24` (addresses), and the `op-sa` credential name and path.
@@ -205,7 +205,7 @@ On the host, `keylatch audit` shows each mint (`via: proxy`) and each denial, ne
 - It can use the proxy only from `allow_source`, and only with a valid, unrevoked session token.
 - Anything that can read the token file in the VM can use the proxy until the token expires or is revoked. Keep the file 0600 and the subnet tight.
 - A tunnel opened just before revocation or expiry stays open until the client closes it; the proxy's idle timeout is 60 seconds.
-- The VM boundary is the hypervisor's, not keylatch's. See the [threat model](../security/threat-model.md) for what keylatch does and does not protect against, and the proxy's [risks](../gateway-service.md#risks).
+- The VM boundary is the hypervisor's, not keylatch's. See the [threat model](../security/threat-model.md) for what keylatch does and does not protect against, and the listener's [risks](../gateway-service.md#risks).
 
 ## Rotate and revoke
 
@@ -219,7 +219,7 @@ On the host, `keylatch audit` shows each mint (`via: proxy`) and each denial, ne
   ```
 
   Guests keep working: they never held the key.
-- **The proxy CA.** Delete `proxy-ca.pem` and `proxy-ca.key` in the gateway directory and restart the gateway; every guest must then trust the new CA. Adding a proxy host needs the same.
+- **The proxy CA.** Delete `proxy-ca.pem` and `proxy-ca.key` in the gateway directory and restart the gateway; every guest must then trust the new CA. Adding a host to the placeholder listener needs the same.
 
 ## Troubleshooting
 

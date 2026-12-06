@@ -69,7 +69,7 @@ In gateway modes, the child process receives `KEYLATCH_GATEWAY_TOKEN` and `KEYLA
 | Variable | Purpose | Security-sensitive | Child-env |
 |----------|---------|-------------------|-----------|
 | `KEYLATCH_GATEWAY_ADDR` | Gateway listen address override | No | Never |
-| `KEYLATCH_GATEWAY_LISTEN` | Explicit non-loopback bind address for `keylatch gateway up` (e.g. `0.0.0.0:7878`), for Docker/container reachability. Opt-in only — an alternative to `--unsafe-bind-all` that lets the operator pick the exact advertised address. Precedence: `gateway.service.listen` in the operator config (`gateway apply`) > `KEYLATCH_GATEWAY_LISTEN` > default (`--unsafe-bind-all` → `0.0.0.0:<port>`, else `127.0.0.1:<port>`). Still refused (fail-closed) when an LLM session is detected — see `internal/gateway/bind_resolve.go`. | No | Never |
+| `KEYLATCH_GATEWAY_LISTEN` | Explicit non-loopback bind address for `keylatch gateway up` (e.g. `0.0.0.0:7878`), for Docker/container reachability. Opt-in only — an alternative to `--unsafe-bind-all` that lets the operator pick the exact advertised address. A non-loopback bind is refused unless callers are limited by `allow_source` or `KEYLATCH_GATEWAY_ALLOW_SOURCE` (or `allow_any_source` is set in the operator config). Precedence: `gateway.service.listen` in the operator config (`gateway apply`) > `KEYLATCH_GATEWAY_LISTEN` > default (`--unsafe-bind-all` → `0.0.0.0:<port>`, else `127.0.0.1:<port>`). Still refused (fail-closed) when an LLM session is detected — see `internal/gateway/bind_resolve.go`. | No | Never |
 | `KEYLATCH_GATEWAY_ALLOW_SOURCE` | Comma-separated CIDRs callers of `keylatch gateway up` must come from (e.g. `172.30.0.0/24`), checked against the TCP peer address before authentication; `X-Forwarded-For` is never read; the one exception is a `GET` or `HEAD` for `/health` from the gateway's own address, such as a health check run inside the container. For a container configured through its environment, next to `KEYLATCH_GATEWAY_LISTEN`. Used only when the operator config has no `allow_source`; an invalid CIDR stops the gateway. | No | Never |
 | `KEYLATCH_GATEWAY_CONFIG` | Gateway config file path | No | Never |
 | `KEYLATCH_GATEWAY_DIR` | Gateway state directory | No | Never |
@@ -116,7 +116,7 @@ field and the `KEYLATCH_*` var are empty.
 | `KEYLATCH_BW_CLIENTSECRET_FILE` | File holding the Bitwarden API key `client_secret`, for a headless login | Yes | Never | — |
 | `KEYLATCH_BW_PASSWORD_FILE` | File holding the Bitwarden master password; `bw unlock` reads it with `--passwordfile`. The session stays in memory | Yes | Never | — |
 | `KEYLATCH_BW_SESSION_DIR` | Directory for the sealed Bitwarden session and its expiry metadata (default: `<config dir>/sessions`) | Yes | Never | — |
-| `KEYLATCH_TEST_GITHUB_API_URL` | GitHub API root for GitHub App requests; read only by the conformance test build (`mint_test_endpoint`), ignored by every other build (see [mint conformance](../mint-conformance.md)) | No | Never | — |
+| `KEYLATCH_TEST_GITHUB_API_URL` | GitHub API root for GitHub App requests; read only by the conformance test build (`mint_test_endpoint`), ignored by every other build | No | Never | — |
 | `KEYLATCH_TEST_OS_KEYSTORE` | Set to `1` to let `go test` reach the real OS keychain; without it, tests are refused access. Read only by test binaries; the `keylatch` binary ignores it | No | Never | — |
 | `KEYLATCH_VAULT_ADDR` | HashiCorp Vault address | No | Never | `VAULT_ADDR` |
 | `KEYLATCH_VAULT_TOKEN` | HashiCorp Vault token | Yes | Never | `VAULT_TOKEN` |

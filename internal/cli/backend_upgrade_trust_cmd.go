@@ -33,7 +33,7 @@ This command MUST be run as the keyring owner. It is blocked in LLM sessions.`,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
 				fmt.Fprintln(c.ErrOrStderr(), "[keylatch] Blocked: backend upgrade-trust is not permitted in LLM sessions")
-				os.Exit(exitcode.SecurityBlock)
+				return reported(exitcode.SecurityBlock, nil)
 			}
 
 			dryRun, _ := c.Flags().GetBool("dry-run")

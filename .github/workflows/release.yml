@@ -61,6 +61,8 @@ jobs:
           bash release-checks/release-checks.test.sh
           bash release-checks/reproduce-and-compare.sh --self-test
           bash release-checks/e2e-devtools-unshipped.sh
+      - name: audit report gate
+        run: bash release-checks/check-audit.sh
 
   test:
     needs: validate-tag

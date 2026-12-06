@@ -13,7 +13,7 @@ makes.
 
 Keylatch sends no telemetry: no command, daemon, desktop app or gateway reports
 usage, errors, install identifiers or any other data, and no setting turns that
-on (see [Telemetry](telemetry.md)).
+on.
 
 Keylatch connects to the network only for what you configure or ask for:
 
@@ -39,14 +39,32 @@ Everything stays on the machine, in the configuration directory
 resolved locations):
 
 - **Configuration** (`config.json`) and policy documents.
+- **Its own keys:** the keyring that wraps the vault keys, with the key that
+  unlocks it in the OS keystore (or under a passphrase when none is available),
+  and the gateway signing key that signs session tokens. None of them is a
+  provider key.
+- **Vault access credentials.** To open your vault Keylatch may need a
+  credential of its own, such as a Bitwarden API key, a 1Password
+  service-account token or a Vault token. `keylatch setup vault` stores it
+  wrapped by the key that unlocks the keyring. A credential exported in the
+  environment is refused unless the backend's `allow_env_credentials` setting
+  is on, and Keylatch removes backend credentials from the environment of every
+  command it runs.
 - **The audit log**, which records each use of a credential (who, which
   connection, which mode, the outcome) and never a secret value. See
-  [Audit log](architecture/audit-log.md).
-- **The vault**, only with the `file` backend: secrets encrypted at rest. With
-  the other backends the secrets stay in your secret store.
+  [Audit log](reference/audit-log.md).
+- **Approval records** for requests that wait for a person.
+- **The vault**, only with the `file` backend, which is not recommended:
+  secrets encrypted at rest. With the other backends the secrets stay in your
+  secret store, and Keylatch reads one when a request needs it and does not
+  copy it to disk.
 
-With the system broker installed, the broker keeps its own state and audit log
-in a system directory it owns.
+`keylatch config backup` saves the configuration without a secret value
+([Backup](backup.md)).
+
+With the system broker installed and your secrets adopted, the broker's own
+store, policy and audit log belong to the broker's OS user, and a process
+running as you cannot read them. See [the system broker](guides/broker.md).
 
 Nothing is uploaded. Removing the configuration directory (and, with the
 broker, uninstalling it) removes what Keylatch stored.

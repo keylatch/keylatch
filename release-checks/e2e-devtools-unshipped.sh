@@ -4,13 +4,24 @@
 # This check fails when it could reach a shipped build:
 #   - a workflow other than onboarding-e2e-desktop.yml names the feature;
 #   - the release or desktop installer workflow builds with --all-features;
-#   - src-tauri/Cargo.toml makes it a default feature.
+#   - src-tauri/Cargo.toml makes it, or any other e2e-* or test-* feature, a default feature
+#     (single-line or multi-line default list);
+#   - with --binary, the built app contains the remote debugging port flag.
 #
-# Usage: bash release-checks/e2e-devtools-unshipped.sh [repository root]
+# Usage: bash release-checks/e2e-devtools-unshipped.sh [repository root] [--binary <app binary>]
 # Exit:  0 when the feature stays in the test build, 1 otherwise.
 set -euo pipefail
 
-root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+root=""
+binary=""
+while (($#)); do
+  case "$1" in
+    --binary) binary="${2:?--binary needs a path}"; shift 2 ;;
+    -*) echo "usage: $0 [repository root] [--binary app]" >&2; exit 2 ;;
+    *) root="$1"; shift ;;
+  esac
+done
+root="${root:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 workflows="$root/.github/workflows"
 feature=e2e-devtools
 allowed=onboarding-e2e-desktop.yml
@@ -36,8 +47,23 @@ for shipped in release.yml desktop-installers.yml; do
 done
 
 cargo="$root/src-tauri/Cargo.toml"
-if [[ -f $cargo ]] && grep -E '^[[:space:]]*default[[:space:]]*=' "$cargo" | grep -q -- "\"$feature\""; then
-  problems+=("src-tauri/Cargo.toml makes $feature a default feature, so every build has it")
+if [[ -f $cargo ]]; then
+  default=$(awk '
+    /^\[/ { infeat = ($0 == "[features]"); indef = 0 }
+    infeat && /^[[:space:]]*default[[:space:]]*=/ { indef = 1 }
+    indef { print; if ($0 ~ /\]/) indef = 0 }
+  ' "$cargo")
+  if grep -Eq '"(e2e|test)-[^"]*"' <<<"$default"; then
+    problems+=("src-tauri/Cargo.toml enables a test feature by default, so every build has it")
+  fi
+fi
+
+if [[ -n $binary ]]; then
+  if [[ ! -f $binary ]]; then
+    problems+=("$binary not found")
+  elif grep -aq 'remote-debugging-port' "$binary"; then
+    problems+=("$binary contains the remote debugging port flag; it was built with a test feature")
+  fi
 fi
 
 if ((${#problems[@]})); then

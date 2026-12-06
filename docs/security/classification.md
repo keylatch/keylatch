@@ -1,6 +1,11 @@
+---
+title: Caller classification
+description: How Keylatch classifies callers as human, agent, service, host or machine on each OS, which actions need presence whatever the class, and what a misclassified agent gains.
+---
+
 # Caller classification and fail-closed gates
 
-Keylatch classifies every caller of the broker and the control socket (human, agent, service, host, machine). Classification is for accuracy: it chooses defaults and rules. **Security does not depend on it for the actions below.** A caller that cannot be proven human gets agent rules, and every human-only action needs a valid presence proof whatever the caller was classified as. This page records the audit behind that rule.
+Keylatch classifies every caller of the broker and the control socket (human, agent, service, host, machine). Classification is for accuracy: it chooses defaults and rules. **Security does not depend on it for the actions below.** A caller that cannot be proven human gets agent rules, and every human-only action needs a valid presence proof whatever the caller was classified as. The mechanism on each OS is described at the end of this page; [Residual risk](residual-risk.md) says what each leaves open.
 
 ## The rules
 
@@ -45,21 +50,19 @@ Every human-only operation that has an observable effect is shown refused with n
 | `presence.begin` | a prompt the human can decline; the sentence shown is built from the request, one prompt at a time per user |
 | default policy | `host` and `agent` get the same runtimes (`gateway`, `placeholder`, `adapter` and `minted`) and `auto_if_contained`. `contained` needs an approval, and `raw` is never granted to them. An operator who writes a more generous `host` rule widens what a misclassified agent gets; that rule is itself signed under presence |
 
-## Gaps found
+## Limits of classification
 
-| Gap | Status |
+| Limit | What holds |
 |---|---|
-| The checks `res.Kind == agent` let a service, machine or empty kind reach a presence prompt. | Fixed: `MayAskPresence` is an allow list (`host`, `human`); everything else is refused without a prompt. |
-| Human-only handlers relied only on `dispatch` having called `authorize`. | Fixed: each handler in `admin.go` and `services.go` refuses a context that did not pass `authorize` for its own operation. The sync and machine handlers sit in files outside this package's gates and rely on `dispatch` alone (tested through it). |
-| A new operation could be added without being placed in this audit. | Fixed: the completeness tests above. |
-| `session.end` from a process other than the launcher. | Not possible: a session can only be ended by its launcher, whose pid and start time are pinned at registration. |
-| `session.register` of an id that is already live. | Not possible: a live session id cannot be registered again. |
-| A same-user process answering a presence prompt itself. | macOS: the dialog is the system's, shown in the console session by a root prompt program on an authorization that exists only in that program, so the requester holds nothing a dialog could be attached to and a dialog it opens itself shares nothing with the broker's. Windows: the password prompt is shown by a SYSTEM helper on the secure desktop and the password never passes through a process of the user; a request that carries a password is refused, so phishing the password gains nothing; Windows Hello is stronger and, once enrolled, required. Linux: polkit. |
-| The `sync.*` and `machine.*` handlers (`sync.go`, `machines.go`) do not repeat the proof check. | Current behaviour: they are reached only through `dispatch`, which the tests cover. |
-| The policy prompt did not say what a change widens, and request text (listen address, unit names, machine names) was shown unquoted, so a newline could start a forged line. | Fixed: the prompt lists files added, changed and removed against the policy in force and a `widens:` line for each caller allowed, runtime added, approval weakened, host, egress or filesystem entry added and deny turned off. All request text is quoted. |
-| A prompt could be raised by an unexpected program and clicked through. | Reduced: the prompt names the kernel-resolved executable and its parent, and repeated declines lock that requester out. A human can still approve the wrong thing. |
-| `release.go` still tests `res.Kind == agent` for `service.release`. | Current behaviour: the capability and unit checks make it harmless. |
-| Client-side `callerkind.Local` (CLI, mint policy, gateway tokens) labels a process `human` when it has an interactive terminal and no agent signals. | Current behaviour: it is a label for audit and client policy, not a gate: the daemons reclassify every request themselves. |
+| Only `host` and `human` can reach a presence prompt. | `MayAskPresence` is an allow list: agent, service, machine and unknown callers are refused without a prompt. |
+| A handler could be reached without going through `dispatch`. | Each human-only handler in `admin.go` and `services.go` refuses a context that did not pass `authorize` for its own operation. The sync and machine handlers rely on `dispatch` alone, and are tested through it. |
+| A new operation cannot ship unclassified. | The completeness tests above fail until it is in the table. |
+| A session can be ended or re-registered by another process. | It cannot: only the launcher, whose pid and start time are pinned at registration, can end a session, and a live session id cannot be registered again. |
+| A same-user process answers a presence prompt itself. | macOS: the dialog is the system's, shown in the console session by a root prompt program on an authorization that exists only in that program, so the requester holds nothing a dialog could be attached to. Windows: the password prompt is shown by a SYSTEM helper on the secure desktop and the password never passes through a process of the user; a request that carries a password is refused, so phishing the password gains nothing; Windows Hello is stronger and, once enrolled, required. Linux: polkit. |
+| The prompt can be raised by an unexpected program and clicked through. | The prompt names the kernel-resolved executable and its parent, and repeated declines lock that requester out. A human can still approve the wrong thing. |
+| The policy prompt hides what a change widens. | It lists files added, changed and removed against the policy in force and a `widens:` line for each caller allowed, runtime added, approval weakened, host, egress or filesystem entry added and deny turned off. All request text is quoted, so a newline cannot start a forged line. |
+| `service.release` tests the agent kind. | The capability and unit checks make that harmless. |
+| Client-side `callerkind.Local` (CLI, mint policy, gateway tokens) labels a process `human` when it has an interactive terminal and no agent signals. | It is a label for audit and client policy, not a gate: the daemons reclassify every request themselves. |
 | The in-user `keylatchd` runs the control server with no `NoHuman`, so a same-user process with no evidence is `human` there. | By design for the in-user install. The proof gates are the same: allowlist edits there still need `KeyPresence`, and `raw` is never served. The broker is the install that claims more. |
 
 ## Processes an agent does not spawn itself

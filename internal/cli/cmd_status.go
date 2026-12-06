@@ -3,7 +3,6 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/connections"
@@ -29,7 +28,7 @@ func newTestCmd() *cobra.Command {
 			// probe. This must not run in LLM sessions.
 			if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: 'test' reads a credential — blocked in LLM session (exit 2)\n")
-				os.Exit(exitcode.SecurityBlock)
+				return reported(exitcode.SecurityBlock, nil)
 			}
 
 			ctx := c.Context()
@@ -39,14 +38,14 @@ func newTestCmd() *cobra.Command {
 			result, err := connections.Test(ctx, args[0], "", "default", store, nil)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
+				return reported(exitcode.OperationFailed, err)
 			}
 
 			fmt.Fprintf(c.OutOrStdout(), "Status: %s (duration: %s)\n",
 				result.Status, result.Duration)
 
 			if result.Status != connections.TestStatusConnected {
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, nil)
 			}
 			return nil
 		},
@@ -99,7 +98,7 @@ func newDescribeCmd() *cobra.Command {
 			tmpl, masked, err := connections.Describe(ctx, args[0], store)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
+				return reported(exitcode.OperationFailed, err)
 			}
 
 			var conn *connections.Connection

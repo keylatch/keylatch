@@ -42,13 +42,13 @@ func newConfigGetCmd() *cobra.Command {
 			cfg, err := loadOrDefault(cfgPath)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config get: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			val, found := getField(cfg, key)
 			if !found {
 				fmt.Fprintf(c.ErrOrStderr(), "config get: unknown key %q\n", key)
-				os.Exit(1)
+				return reported(1, nil)
 			}
 			fmt.Fprintln(c.OutOrStdout(), val)
 			return nil
@@ -75,7 +75,7 @@ func newConfigSetCmd() *cobra.Command {
 			// Blocklist check.
 			if err := config.ValidateSetKey(key); err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			if isPrivilegedConfigKey(key) {
@@ -88,37 +88,37 @@ func newConfigSetCmd() *cobra.Command {
 			cfg, err := loadOrDefault(cfgPath)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			// validate operating mode before persisting.
 			if strings.ToLower(key) == "mode" {
 				if _, parseErr := klruntime.ParseMode(value); parseErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", parseErr)
-					os.Exit(1)
+					return reported(1, parseErr)
 				}
 			}
 			if strings.ToLower(key) == "backend" {
 				canonical, ok := backend.CanonicalName(value)
 				if !ok {
 					fmt.Fprintf(c.ErrOrStderr(), "config set: unknown backend %q; valid values: %s\n", value, strings.Join(backend.KnownCanonicalNames(), ", "))
-					os.Exit(1)
+					return reported(1, nil)
 				}
 				if err := backend.CheckSupported(canonical); err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-					os.Exit(1)
+					return reported(1, err)
 				}
 				value = canonical
 			}
 
 			if err := setField(&cfg, key, value); err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			if err := config.Save(cfgPath, cfg); err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			fmt.Fprintf(c.OutOrStdout(), "set %s=%s\n", key, value)
@@ -140,14 +140,14 @@ func newConfigListCmd() *cobra.Command {
 			cfg, err := loadOrDefault(cfgPath)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config list: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			if jsonOut {
 				b, marshalErr := json.MarshalIndent(cfg, "", "  ")
 				if marshalErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "config list: %v\n", marshalErr)
-					os.Exit(1)
+					return reported(1, marshalErr)
 				}
 				fmt.Fprintln(c.OutOrStdout(), string(b))
 			} else {

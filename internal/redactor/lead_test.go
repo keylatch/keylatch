@@ -87,3 +87,46 @@ func TestLeadPlanRefusesAKeyOutOfRange(t *testing.T) {
 	_, err = NewLeadPlan([][]byte{[]byte(strings.Repeat("a", maxTake+1))}, 5)
 	assert.ErrorContains(t, err, "too long")
 }
+
+// A directory the run made unreadable does not end the walk: the files after it
+// are still looked at, and the report says what could not be read.
+func TestLeadScanKeepsWalkingPastAnUnreadableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	root := t.TempDir()
+	snap, err := TakeSnapshot(root)
+	require.NoError(t, err)
+	locked := filepath.Join(root, "a-locked")
+	require.NoError(t, os.Mkdir(locked, 0o700))
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	require.NoError(t, os.WriteFile(filepath.Join(root, "z.txt"), []byte("token="+leadSecret), 0o600))
+
+	rep := LeadScan(leadPlan(t), snap)
+	assert.True(t, rep.Incomplete)
+	assert.Empty(t, rep.Unavailable)
+	assert.Equal(t, []string{"a-locked"}, rep.Unreadable)
+	require.Len(t, rep.Hits, 1)
+	assert.Equal(t, "z.txt", rep.Hits[0].Path)
+}
+
+func TestScanChangedKeepsWalkingPastAnUnreadableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	root := t.TempDir()
+	snap, err := TakeSnapshot(root)
+	require.NoError(t, err)
+	locked := filepath.Join(root, "a-locked")
+	require.NoError(t, os.Mkdir(locked, 0o700))
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	require.NoError(t, os.WriteFile(filepath.Join(root, "z.txt"), []byte(leadSecret), 0o600))
+
+	got, err := NewMatcher([]byte(leadSecret)).ScanChanged(snap, ScanReport)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "a-locked")
+	require.Len(t, got, 1)
+	assert.Equal(t, filepath.Join(root, "z.txt"), got[0].Path)
+}

@@ -78,8 +78,7 @@ from the login Keychain. How to store it: docs/gateway-service.md#macos-backend-
 			plistPath := launchdPlistPath()
 			if err := installLaunchdPlist(plistPath); err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "  gateway install: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, err)
 			}
 
 			// Idempotency check: `launchctl load -w` on an already-loaded
@@ -98,8 +97,7 @@ from the login Keychain. How to store it: docs/gateway-service.md#macos-backend-
 				if len(out) > 0 {
 					fmt.Fprintf(c.ErrOrStderr(), "  %s\n", strings.TrimSpace(string(out)))
 				}
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, err)
 			}
 
 			fmt.Fprintf(c.OutOrStdout(), "  keylatchd installed and loaded from %s\n", filepath.Base(plistPath))
@@ -250,7 +248,7 @@ func newGatewayUpCmd() *cobra.Command {
 			if cfgSettings.Listen != "" {
 				if err := cfgSettings.validate(); err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "gateway: config gateway.service: %v\n", err)
-					os.Exit(exitcode.UserError)
+					return reported(exitcode.UserError, err)
 				}
 				listenAddr = cfgSettings.Listen
 			}
@@ -264,13 +262,13 @@ func newGatewayUpCmd() *cobra.Command {
 			sourcePrefixes, srcErr := gateway.ParseAllowSources(allowSources)
 			if srcErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "gateway: %v\n", srcErr)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, srcErr)
 			}
 
 			proxyLs, plErr := parseProxyListeners(proxyListens)
 			if plErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "gateway: %v\n", plErr)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, plErr)
 			}
 			if len(proxyLs) == 0 {
 				proxyLs = proxyListenersFromConfig(opCfg)
@@ -289,8 +287,7 @@ func newGatewayUpCmd() *cobra.Command {
 				}
 				fmt.Fprintln(c.ErrOrStderr())
 				fmt.Fprintln(c.ErrOrStderr(), "  Use `keylatch gateway down` to stop it.")
-				os.Exit(exitcode.UserError)
-				return nil
+				return reported(exitcode.UserError, nil)
 			case gatewayUpProceed:
 				if note != "" {
 					fmt.Fprintf(c.OutOrStdout(), "gateway: %s\n", note)
@@ -315,7 +312,7 @@ func newGatewayUpCmd() *cobra.Command {
 				if isGoRunArtifact() {
 					fmt.Fprintln(c.ErrOrStderr(), "Error: --detach is not supported when running via `go run`.")
 					fmt.Fprintln(c.ErrOrStderr(), "  Build first: go build -o keylatch ./cmd/keylatch && ./keylatch gateway up --detach")
-					os.Exit(exitcode.UserError)
+					return reported(exitcode.UserError, nil)
 				}
 
 				// Detach: relaunch this binary without --detach so the child
@@ -387,7 +384,7 @@ func newGatewayUpCmd() *cobra.Command {
 			bind, allowExternalBind, bindErr := resolveAndValidateGatewayBindAddr(port, effectiveListenAddr, unsafeBindAll, bindEnv)
 			if bindErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "gateway: %v\n", bindErr)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, bindErr)
 			}
 			unsafeBindAll = unsafeBindAll || allowExternalBind
 
@@ -500,6 +497,7 @@ func newGatewayUpCmd() *cobra.Command {
 			opts := gateway.ServerOptions{
 				Info:              info,
 				AllowSources:      sourcePrefixes,
+				AllowAnySource:    cfgSettings.AllowAnySource,
 				GitHubMint:        mintOpts,
 				Bind:              bind,
 				SigningKey:        signingKey,

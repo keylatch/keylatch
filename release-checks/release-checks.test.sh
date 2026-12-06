@@ -792,34 +792,6 @@ expect pass "a document that says the backend is not in this release" surface_do
 printf 'The receipts file is set by KEYLATCH_RECEIPTS_PATH.\n' >"$surface_root/docs/stale.md"
 expect fail "a document that names the removed receipts path" surface_docs
 
-# e2e-devtools-unshipped
-devtools="$work/devtools"
-devtools_fixture() {
-  rm -rf "$devtools"
-  mkdir -p "$devtools/.github/workflows" "$devtools/src-tauri"
-  printf 'run: cargo tauri build --debug --no-bundle --ci --features e2e-devtools\n' >"$devtools/.github/workflows/onboarding-e2e-desktop.yml"
-  printf 'run: cargo tauri build --ci --bundles dmg\n' >"$devtools/.github/workflows/desktop-installers.yml"
-  printf 'run: goreleaser release\n' >"$devtools/.github/workflows/release.yml"
-  printf '[features]\ndefault = ["custom-protocol"]\ne2e-devtools = []\n' >"$devtools/src-tauri/Cargo.toml"
-}
-devtools_check() { bash "$here/e2e-devtools-unshipped.sh" "$devtools"; }
-devtools_fixture
-expect pass "the feature only in the desktop test" devtools_check
-printf 'run: bash release-checks/e2e-devtools-unshipped.sh\n' >>"$devtools/.github/workflows/release.yml"
-expect pass "a workflow that runs this check" devtools_check
-devtools_fixture
-printf 'run: cargo tauri build --ci --features e2e-devtools\n' >>"$devtools/.github/workflows/desktop-installers.yml"
-expect fail "an installer build with the feature" devtools_check
-devtools_fixture
-printf 'run: cargo build --features "custom-protocol,e2e-devtools"\n' >"$devtools/.github/workflows/nightly.yml"
-expect fail "another workflow naming the feature" devtools_check
-devtools_fixture
-printf 'run: cargo tauri build --ci -- --all-features\n' >>"$devtools/.github/workflows/release.yml"
-expect fail "a release build with all features" devtools_check
-devtools_fixture
-printf '[features]\ndefault = ["custom-protocol", "e2e-devtools"]\ne2e-devtools = []\n' >"$devtools/src-tauri/Cargo.toml"
-expect fail "the feature on by default" devtools_check
-
 # first release after a version reset: v0.1.0 and v0.1.0-rc.N pass whether or
 # not a higher v0.9.10 tag exists in the history, and nothing compares a new tag
 # with the existing ones
@@ -889,6 +861,102 @@ for v in v0.1.0 v0.1.0-rc.1; do
   expect pass "Cargo.toml holds ${v#v}" grep -qx "version = \"${v#v}\"" "$reset_root/src-tauri/Cargo.toml"
 done
 expect fail "set-version rejects a malformed tag" bash "$here/../scripts/set-version.sh" v0.1 "$reset_root"
+
+# audit gate
+aud="$work/aud"
+mkdir -p "$aud"
+audit_report() {
+  local f="$aud/$1.md"
+  shift
+  {
+    echo '# Audit'
+    echo
+    echo '| ID | Severity | Area | Title | Status | Resolution |'
+    echo '|----|----------|------|-------|--------|------------|'
+    printf '%s\n' "$@"
+  } >"$f"
+}
+audit_report ok '| first | high | ci | Injection | fixed | Moved to env |' '| second | medium | cli | Argv | accepted | see known-limitations.md |' '| third | low | docs | Typo | routed | |' '| fourth | info | ci | Note | open | |'
+audit_report open-high '| first | high | ci | Injection | open | |'
+audit_report accepted-high '| first | high | ci | Injection | accepted | known-limitations.md |'
+audit_report critical-routed '| first | critical | ci | Injection | routed | later |'
+audit_report accepted-no-ref '| first | medium | ci | Thing | accepted | we live with it |'
+audit_report fixed-empty '| first | low | ci | Thing | fixed | |'
+audit_report bad-severity '| first | severe | ci | Thing | fixed | done |'
+audit_report bad-status '| first | low | ci | Thing | wontfix | done |'
+printf '# Audit\n\nNo table here.\n' >"$aud/no-table.md"
+expect pass "audit report that satisfies the gate" bash "$here/check-audit.sh" "$aud/ok.md"
+expect fail "open high finding" bash "$here/check-audit.sh" "$aud/open-high.md"
+expect fail "accepted high finding" bash "$here/check-audit.sh" "$aud/accepted-high.md"
+expect fail "routed critical finding" bash "$here/check-audit.sh" "$aud/critical-routed.md"
+expect fail "accepted medium without a known-limitations reference" bash "$here/check-audit.sh" "$aud/accepted-no-ref.md"
+expect fail "fixed finding without a resolution" bash "$here/check-audit.sh" "$aud/fixed-empty.md"
+expect fail "unknown severity" bash "$here/check-audit.sh" "$aud/bad-severity.md"
+expect fail "unknown status" bash "$here/check-audit.sh" "$aud/bad-status.md"
+expect fail "report without a findings table" bash "$here/check-audit.sh" "$aud/no-table.md"
+expect fail "missing report" bash "$here/check-audit.sh" "$aud/absent.md"
+expect pass "lint mode only warns about an open high finding" bash "$here/check-audit.sh" --lint "$aud/open-high.md"
+expect fail "lint mode still rejects an unknown status" bash "$here/check-audit.sh" --lint "$aud/bad-status.md"
+expect fail "lint mode still rejects an accepted finding without a reference" bash "$here/check-audit.sh" --lint "$aud/accepted-no-ref.md"
+expect pass "the repository report has a valid findings table" bash "$here/check-audit.sh" --lint
+if [[ ! -e "$here/audit/0.1.0-audit.md" ]]; then
+  expect fail "absent default report is strict" bash "$here/check-audit.sh"
+  expect pass "absent default report is skipped when optional" env RELEASE_AUDIT_OPTIONAL=1 bash "$here/check-audit.sh"
+  expect fail "an explicit missing report is never skipped" env RELEASE_AUDIT_OPTIONAL=1 bash "$here/check-audit.sh" "$aud/absent.md"
+fi
+
+# workflow injection lint
+inj="$work/inj"
+mkdir -p "$inj"
+printf '%s\n' 'jobs:' '  a:' '    steps:' '      - name: x' '        run: echo "${{ inputs.version }}"' >"$inj/inline.yml"
+printf '%s\n' 'jobs:' '  a:' '    steps:' '      - name: x' '        run: |' '          set -e' '          echo "${{ github.event.pull_request.title }}"' >"$inj/block.yml"
+printf '%s\n' 'jobs:' '  a:' '    steps:' '      - run: |' '          echo "${{ github.head_ref }}"' >"$inj/dash.yml"
+printf '%s\n' 'jobs:' '  a:' '    steps:' '      - name: x' '        env:' '          V: ${{ inputs.version }}' '        run: |' '          echo "$V"' '      - name: y' '        if: ${{ inputs.x }}' '        with:' '          v: ${{ github.event.inputs.v }}' >"$inj/clean.yml"
+expect fail "inline run expands an input" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/inline.yml"
+expect fail "block run expands an event field" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/block.yml"
+expect fail "list-item run expands the head ref" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/dash.yml"
+expect pass "env-passed inputs are accepted" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/clean.yml"
+expect pass "repository workflows are clean" bash "$here/../scripts/ci/check-workflow-injection.sh"
+# e2e-devtools-unshipped
+devtools="$work/devtools"
+devtools_fixture() {
+  rm -rf "$devtools"
+  mkdir -p "$devtools/.github/workflows" "$devtools/src-tauri"
+  printf 'run: cargo tauri build --debug --no-bundle --ci --features e2e-devtools\n' >"$devtools/.github/workflows/onboarding-e2e-desktop.yml"
+  printf 'run: cargo tauri build --ci --bundles dmg\n' >"$devtools/.github/workflows/desktop-installers.yml"
+  printf 'run: goreleaser release\n' >"$devtools/.github/workflows/release.yml"
+  printf '[features]\ndefault = ["custom-protocol"]\ne2e-devtools = []\n' >"$devtools/src-tauri/Cargo.toml"
+}
+devtools_check() { bash "$here/e2e-devtools-unshipped.sh" "$devtools"; }
+devtools_fixture
+expect pass "the feature only in the desktop test" devtools_check
+printf 'run: bash release-checks/e2e-devtools-unshipped.sh\n' >>"$devtools/.github/workflows/release.yml"
+expect pass "a workflow that runs this check" devtools_check
+devtools_fixture
+printf 'run: cargo tauri build --ci --features e2e-devtools\n' >>"$devtools/.github/workflows/desktop-installers.yml"
+expect fail "an installer build with the feature" devtools_check
+devtools_fixture
+printf 'run: cargo build --features "custom-protocol,e2e-devtools"\n' >"$devtools/.github/workflows/nightly.yml"
+expect fail "another workflow naming the feature" devtools_check
+devtools_fixture
+printf 'run: cargo tauri build --ci -- --all-features\n' >>"$devtools/.github/workflows/release.yml"
+expect fail "a release build with all features" devtools_check
+devtools_fixture
+printf '[features]\ndefault = ["custom-protocol", "e2e-devtools"]\ne2e-devtools = []\n' >"$devtools/src-tauri/Cargo.toml"
+expect fail "the feature on by default" devtools_check
+devtools_fixture
+printf '[features]\ndefault = [\n  "custom-protocol",\n  "test-hooks",\n]\n' >"$devtools/src-tauri/Cargo.toml"
+expect fail "a test feature in a multi-line default" devtools_check
+devtools_fixture
+printf '[features]\ndefault = ["custom-protocol", "e2e-other"]\n' >"$devtools/src-tauri/Cargo.toml"
+expect fail "another e2e feature in the default list" devtools_check
+devtools_fixture
+printf 'plain app\n' >"$devtools/clean.bin"
+printf 'x\0--remote-debugging-port=9222\0y' >"$devtools/port.bin"
+expect pass "binary without the debugging port" bash "$here/e2e-devtools-unshipped.sh" "$devtools" --binary "$devtools/clean.bin"
+expect fail "binary with the debugging port" bash "$here/e2e-devtools-unshipped.sh" "$devtools" --binary "$devtools/port.bin"
+expect fail "a missing binary" bash "$here/e2e-devtools-unshipped.sh" "$devtools" --binary "$devtools/absent.bin"
+expect pass "the repository is clean" bash "$here/e2e-devtools-unshipped.sh"
 
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))
