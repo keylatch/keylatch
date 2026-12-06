@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -919,7 +920,12 @@ func TestMacInstallReplacesALogRootDoesNotOwnWithoutChowningIt(t *testing.T) {
 	log := filepath.Join(in.Root, macBrokerLog)
 	require.NoError(t, os.MkdirAll(filepath.Dir(log), 0o755))
 	require.NoError(t, os.WriteFile(log, []byte("planted"), 0o666))
-	before, err := os.Stat(log)
+	// Holding the planted file open keeps its inode allocated, so the file made in
+	// its place cannot be given the same inode number once the name is unlinked.
+	planted, err := os.Open(log) //nolint:gosec // G304: a path under the test's root
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = planted.Close() })
+	before, err := planted.Stat()
 	require.NoError(t, err)
 	in.rootOwns = func(uint32) bool { return false } // the file belongs to someone else
 	var owned []string
@@ -929,6 +935,12 @@ func TestMacInstallReplacesALogRootDoesNotOwnWithoutChowningIt(t *testing.T) {
 	after, err := os.Stat(log)
 	require.NoError(t, err)
 	assert.False(t, os.SameFile(before, after), "a new file took the name")
+	held, err := io.ReadAll(planted)
+	require.NoError(t, err)
+	assert.Equal(t, "planted", string(held), "the planted file was unlinked, not written")
+	still, err := planted.Stat()
+	require.NoError(t, err)
+	assert.Equal(t, before.Mode().Perm(), still.Mode().Perm(), "the planted file's mode was not changed")
 	assert.Empty(t, readFile(t, log))
 	assert.Equal(t, os.FileMode(0o644), after.Mode().Perm())
 	assert.Equal(t, []string{log}, owned[len(owned)-1:], "only the new file was given to the system")
