@@ -54,7 +54,7 @@ describe('session proof', () => {
 
   it('sends the proof the bootstrap page stored on reads and writes', async () => {
     sessionStorage.setItem(PROOF_KEY, 'p'.repeat(64))
-    const stub = vi.fn(async () => new Response('{}', { status: 200 }))
+    const stub = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{}', { status: 200 }))
     vi.stubGlobal('fetch', stub)
 
     await api.get('/api/status')
