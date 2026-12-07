@@ -1,0 +1,133 @@
+name: Reproducible Build
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch: {}
+
+concurrency:
+  group: reproducible-build-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-1:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+          cache: true
+          cache-dependency-path: web/bun.lock
+      # Same tags and ldflags as the release build in .goreleaser.yml, and no
+      # -trimpath, as there. keylatch and keylatchd are static on Linux
+      # (CGO_ENABLED=0) and use cgo on macOS, as on the release runners;
+      # docker-credential-keylatch is static everywhere and has no embedded UI.
+      # The build date is fixed so two builds of one commit can match.
+      - name: build the release binaries
+        run: |
+          set -euo pipefail
+          bash scripts/sync-embedded-ui.sh
+          cgo=0
+          if [[ "$RUNNER_OS" == macOS ]]; then cgo=1; fi
+          pkg=github.com/keylatch/keylatch/internal/version
+          mkdir -p "out/${{ matrix.os }}"
+          for bin in keylatch keylatchd; do
+            CGO_ENABLED="$cgo" go build \
+              -tags embedded_ui,production,release \
+              -ldflags "-s -w -X '$pkg.Version=0.0.0-reproducible' -X '$pkg.Commit=$GITHUB_SHA' -X '$pkg.BuildDate=1970-01-01T00:00:00Z'" \
+              -o "out/${{ matrix.os }}/$bin" "./cmd/$bin"
+          done
+          CGO_ENABLED=0 go build -tags production,release -ldflags "-s -w" \
+            -o "out/${{ matrix.os }}/docker-credential-keylatch" ./cmd/docker-credential-keylatch
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: keylatch-build-1-${{ matrix.os }}
+          path: out/${{ matrix.os }}/
+
+  build-2:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+          cache: true
+          cache-dependency-path: web/bun.lock
+      # Same tags and ldflags as the release build in .goreleaser.yml, and no
+      # -trimpath, as there. keylatch and keylatchd are static on Linux
+      # (CGO_ENABLED=0) and use cgo on macOS, as on the release runners;
+      # docker-credential-keylatch is static everywhere and has no embedded UI.
+      # The build date is fixed so two builds of one commit can match.
+      - name: build the release binaries
+        run: |
+          set -euo pipefail
+          bash scripts/sync-embedded-ui.sh
+          cgo=0
+          if [[ "$RUNNER_OS" == macOS ]]; then cgo=1; fi
+          pkg=github.com/keylatch/keylatch/internal/version
+          mkdir -p "out/${{ matrix.os }}"
+          for bin in keylatch keylatchd; do
+            CGO_ENABLED="$cgo" go build \
+              -tags embedded_ui,production,release \
+              -ldflags "-s -w -X '$pkg.Version=0.0.0-reproducible' -X '$pkg.Commit=$GITHUB_SHA' -X '$pkg.BuildDate=1970-01-01T00:00:00Z'" \
+              -o "out/${{ matrix.os }}/$bin" "./cmd/$bin"
+          done
+          CGO_ENABLED=0 go build -tags production,release -ldflags "-s -w" \
+            -o "out/${{ matrix.os }}/docker-credential-keylatch" ./cmd/docker-credential-keylatch
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: keylatch-build-2-${{ matrix.os }}
+          path: out/${{ matrix.os }}/
+
+  compare:
+    needs: [build-1, build-2]
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: keylatch-build-1-${{ matrix.os }}
+          path: build-1/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: keylatch-build-2-${{ matrix.os }}
+          path: build-2/
+      - name: compare (${{ matrix.os }})
+        run: |
+          set -euo pipefail
+          status=0
+          for bin in keylatch keylatchd docker-credential-keylatch; do
+            sha256sum "build-1/$bin" "build-2/$bin"
+            if cmp -s "build-1/$bin" "build-2/$bin"; then
+              echo "$bin builds are identical (${{ matrix.os }})"
+            else
+              echo "FAIL: $bin builds differ on ${{ matrix.os }}"
+              status=1
+            fi
+          done
+          exit "$status"

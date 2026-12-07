@@ -1,0 +1,129 @@
+name: integration-examples
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # The examples, and the Go code that builds the binary they drive.
+    paths:
+      - '**'
+      - '!docs/**'
+      - 'docs/integrations/examples/**'
+      - '!**/*.md'
+      - '!web/**'
+      - '!src-tauri/**'
+      - '!Formula/**'
+      - '!mise.toml'
+
+# This workflow verifies that every integration example script in
+# docs/integrations/examples/ is syntactically valid and exits 0 in dry-run / mock mode.
+# It does NOT require a real Keylatch vault or network access.
+
+concurrency:
+  group: integration-examples-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+# CI runners have no OS keyring. Steps that bootstrap a throwaway vault run
+# scripts/ci-operator-config.sh first, which writes the operator config that
+# allows a plaintext vault key; no environment variable can.
+
+jobs:
+  integration-examples:
+    name: Smoke-test integration examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KEYLATCH_ALLOW_UNSUPPORTED_BACKEND: file
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "26"
+
+      - name: Build keylatch binary
+        run: go build -o /tmp/keylatch ./cmd/keylatch
+
+      - name: Add keylatch to PATH
+        run: echo "/tmp" >> "$GITHUB_PATH"
+
+      - name: Smoke-test shell examples (syntax check)
+        run: |
+          set -euo pipefail
+          echo "Checking shell examples..."
+          find docs/integrations/examples -name "*.sh" -exec bash -n {} \;
+          echo "All shell scripts passed syntax check."
+
+      - name: Smoke-test Python examples (syntax check)
+        run: |
+          set -euo pipefail
+          echo "Checking Python examples..."
+          find docs/integrations/examples -name "*.py" | while read -r script; do
+            echo "  python3 -m py_compile ${script}"
+            python3 -m py_compile "${script}"
+          done
+          echo "All Python files passed syntax check."
+
+      - name: Install TypeScript
+        run: npm install -g typescript
+
+      - name: Smoke-test Node examples (TypeScript syntax)
+        run: |
+          tsc --noEmit --module node16 --moduleResolution node16 \
+            --strict false --skipLibCheck true \
+            docs/integrations/examples/node/node-process.d.ts \
+            docs/integrations/examples/node/fetchData.ts
+
+      - name: Smoke-test Python fetch_data.py (mock mode)
+        run: |
+          python3 -c "
+          import importlib.util, os
+          os.environ['KEYLATCH_GATEWAY_URL'] = 'http://mock'
+          os.environ['KEYLATCH_GATEWAY_TOKEN'] = 'mock-token'
+          spec = importlib.util.spec_from_file_location('fetch_data', 'docs/integrations/examples/python/fetch_data.py')
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          url, token = mod.get_gateway_vars()
+          assert url == 'http://mock' and token == 'mock-token', f'Expected mock values, got {url} {token}'
+          print('fetch_data.py env guard: OK')
+          "
+
+      - name: Smoke-test keylatch setup agent command
+        run: |
+          set -euo pipefail
+          # setup agent writes the harness's hook, MCP server and rules into
+          # the user's harness configuration; each run gets its own HOME.
+          H=$(mktemp -d)
+          HOME="$H" keylatch setup agent claude-code </dev/null
+          jq -e '.hooks.PreToolUse[].hooks[].command | select(test("guard hook --harness claude-code"))' "$H/.claude/settings.json" >/dev/null
+          jq -e '.mcpServers.keylatch' "$H/.claude.json" >/dev/null
+          grep -q "keylatch connection list" "$H/.claude/CLAUDE.md"
+          echo "setup agent claude-code: OK"
+
+          H=$(mktemp -d)
+          HOME="$H" keylatch setup agent gemini </dev/null
+          grep -q "guard hook" "$H/.gemini/settings.json"
+          test -s "$H/.gemini/GEMINI.md"
+          echo "setup agent gemini: OK"
+
+          H=$(mktemp -d)
+          HOME="$H" keylatch setup agent cursor </dev/null
+          grep -q "guard hook" "$H/.cursor/hooks.json"
+          test -s "$H/.cursor/mcp.json"
+          echo "setup agent cursor: OK"

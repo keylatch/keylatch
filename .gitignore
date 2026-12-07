@@ -1,0 +1,63 @@
+# Go build artifacts
+/keylatch
+/keylatchd
+release-manifest
+*.test
+*.out
+
+# Node
+node_modules/
+
+# Python bytecode (make test-integration-examples compiles the examples)
+__pycache__/
+
+# macOS
+.DS_Store
+
+# Tauri sidecar binaries (staged at build time by goreleaser or go build)
+src-tauri/binaries/keylatchd-*
+src-tauri/binaries/keylatch-*
+
+# Cargo build artifacts
+src-tauri/target/
+.worktrees/
+.cache/
+internal/ui/web/tsconfig.tsbuildinfo
+dist/
+
+# graphify code-graph tool output (local dev only, not a build artifact)
+graphify-out/
+
+# Build output and local environments
+build/
+coverage/
+.venv/
+.env
+.env.*
+!.env.example
+
+# Local agent and editor tooling
+/.claude/
+/.claude-*.json
+/.claudeignore
+/.rgignore
+/.mcp.json
+/.agents/
+/.codex/
+/.idea/
+/.vscode/
+/CLAUDE.md
+/AGENTS.md
+.agent-handoff.json
+
+# Home-directory dotfiles that sometimes land in the repository root
+/.aws/
+/.bashrc
+/.bash_profile
+/.gitconfig
+/.gitmodules
+/.profile
+/.ripgreprc
+/.rtk
+/.zprofile
+/.zshrc

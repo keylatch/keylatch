@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "kind": "policy",
+  "policy": {
+    "mode": "enforcing",
+    "default_deny": true,
+    "rule_count": 1
+  },
+  "callers": [
+    {
+      "actor": "human-shell",
+      "caller_kind": "human",
+      "connections": [
+        {
+          "connection": "openai",
+          "known": true,
+          "hosts": [
+            "api.openai.com"
+          ],
+          "runtimes": [
+            {
+              "runtime": "gateway",
+              "status": "allowed",
+              "restricted": false,
+              "why": "permitted by policy rule r1"
+            },
+            {
+              "runtime": "placeholder",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime placeholder is not supported in this build"
+            },
+            {
+              "runtime": "adapter",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime adapter is not supported in this build"
+            },
+            {
+              "runtime": "minted",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime minted is not supported in this build"
+            },
+            {
+              "runtime": "contained",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime contained is not supported in this build"
+            },
+            {
+              "runtime": "raw",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime raw is not supported in this build"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "actor": "llm-session",
+      "caller_kind": "agent",
+      "connections": [
+        {
+          "connection": "openai",
+          "known": true,
+          "hosts": [
+            "api.openai.com"
+          ],
+          "runtimes": [
+            {
+              "runtime": "gateway",
+              "status": "allowed",
+              "restricted": false,
+              "why": "permitted by policy rule r1"
+            },
+            {
+              "runtime": "placeholder",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime placeholder is not supported in this build"
+            },
+            {
+              "runtime": "adapter",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime adapter is not supported in this build"
+            },
+            {
+              "runtime": "minted",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime minted is not supported in this build"
+            },
+            {
+              "runtime": "contained",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime contained is not supported in this build"
+            },
+            {
+              "runtime": "raw",
+              "status": "denied",
+              "restricted": false,
+              "why": "uncontained raw delivery is human-only"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "rules limited by command or working directory are reported as restricted; use explain run for an exact answer"
+  ]
+}

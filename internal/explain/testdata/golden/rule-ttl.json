@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "kind": "run",
+  "decision": "allow",
+  "runtime": "gateway",
+  "child_location": "caller",
+  "containment": {
+    "verdict": "no_secret_in_child",
+    "secret_in_child": false
+  },
+  "approval": {
+    "required": false,
+    "mode": "none"
+  },
+  "request": {
+    "caller_kind": "agent",
+    "actor": "claude-code",
+    "connection": "openai",
+    "executable": "pnpm",
+    "argc": 2,
+    "argv_sha256": "14be65cb19b07e66fb156242a8d423368865d03c65598f8a9a6fd5ae8839f731",
+    "cwd": "/work/app"
+  },
+  "hosts": [
+    "api.openai.com"
+  ],
+  "scope": {
+    "rule_id": "r1",
+    "capabilities": [
+      "inject"
+    ],
+    "connections": [
+      "openai"
+    ],
+    "ttl_seconds": 600
+  },
+  "reasons": [
+    "allowed by policy rule r1",
+    "strongest eligible runtime gateway"
+  ],
+  "rejected_runtimes": [
+    {
+      "runtime": "placeholder",
+      "why": "runtime placeholder is not supported in this build"
+    },
+    {
+      "runtime": "adapter",
+      "why": "runtime adapter is not supported in this build"
+    },
+    {
+      "runtime": "minted",
+      "why": "runtime minted is not supported in this build"
+    },
+    {
+      "runtime": "contained",
+      "why": "runtime contained is not supported in this build"
+    },
+    {
+      "runtime": "raw",
+      "why": "uncontained raw delivery is human-only"
+    }
+  ],
+  "residual_risk": "The child holds a scoped, short-lived gateway session token, not the provider key. It can use every action the session allows until the token expires; a misused capability is bounded by scope and audit, not prevented.",
+  "policy": {
+    "mode": "enforcing",
+    "default_deny": true
+  }
+}

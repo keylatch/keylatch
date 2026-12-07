@@ -1,0 +1,34 @@
+{
+  "description": "provider supports no delivery runtime in this build",
+  "mode": "run",
+  "policy": {
+    "schema_version": 1,
+    "mode": "enforcing",
+    "default_deny": false,
+    "rules": []
+  },
+  "connection": {
+    "known": true,
+    "provider": "x",
+    "hosts": [
+      "x.example.com"
+    ],
+    "runtimes": [
+      "minted"
+    ]
+  },
+  "enabled_runtimes": [
+    "gateway"
+  ],
+  "request": {
+    "actor": "claude-code",
+    "llm_session": true,
+    "connection": "x",
+    "argv": [
+      "pnpm",
+      "test"
+    ],
+    "cwd": "/work/app",
+    "runtime": ""
+  }
+}

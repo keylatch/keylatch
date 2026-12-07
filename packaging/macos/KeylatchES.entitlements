@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Entitlements of the Endpoint Security system extension. They take effect
+     only with the provisioning profile Apple issues once it grants the
+     Endpoint Security entitlement; build-extension.sh replaces $APPLE_TEAM_ID.
+     The application group carries the team prefix the Mach service name
+     must start with. -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.developer.endpoint-security.client</key>
+  <true/>
+  <key>com.apple.application-identifier</key>
+  <string>$APPLE_TEAM_ID.com.keylatch.app.endpointsecurity</string>
+  <key>com.apple.developer.team-identifier</key>
+  <string>$APPLE_TEAM_ID</string>
+  <key>com.apple.security.application-groups</key>
+  <array>
+    <string>$APPLE_TEAM_ID.dev.keylatch</string>
+  </array>
+</dict>
+</plist>

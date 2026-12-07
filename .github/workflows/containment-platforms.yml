@@ -1,0 +1,50 @@
+name: Containment platforms
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: containment-platforms-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  containment:
+    # Escape suite for the placeholder and contained runtimes on macOS and Windows; a failing case is an escape.
+    name: containment (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-11-arm is GitHub's hosted Windows arm64 runner.
+        os: [macos-latest, windows-latest, windows-11-arm]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # The AppContainer loopback exemption needs an elevated account.
+      - name: Require an elevated account
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          if (-not $admin) { throw 'the runner account is not elevated' }
+      - name: Escape suite
+        env:
+          KEYLATCH_TEST_APPCONTAINER: '1'
+        run: go test -tags containment -count=1 -timeout 1500s -v ./tests/containment/...

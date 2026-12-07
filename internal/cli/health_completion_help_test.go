@@ -1,0 +1,57 @@
+package cli
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestHealthCmd_ReflectsTheGateway(t *testing.T) {
+	cfgDir := cbIsolate(t)
+
+	out, errOut, err := cbRun(t, "health")
+	require.Error(t, err)
+	assert.Contains(t, out, "config: not present (not set up)\nkeyring: not present (not set up)\n")
+	assert.True(t, strings.HasSuffix(out, "\nunhealthy\n"))
+	assert.Equal(t, 1, caExitCode(err), "a container that is not set up is unhealthy")
+	assert.Empty(t, errOut)
+
+	_, _, err = cbRun(t, "setup", "vault", "file")
+	require.NoError(t, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(srv.Close)
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", strings.TrimPrefix(srv.URL, "http://"))
+
+	out, _, err = cbRun(t, "health", "--probe-server")
+	require.NoError(t, err)
+	assert.Contains(t, out, "config: ok\nkeyring: ok\ngateway: serving\n")
+	assert.Contains(t, out, "server: ")
+	assert.True(t, strings.HasSuffix(out, "\nhealthy\n"))
+
+	krBytes, err := os.ReadFile(filepath.Join(cfgDir, "keyring", "keyring.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, out, string(krBytes))
+
+	srv.Close()
+	out, _, err = cbRun(t, "health")
+	require.Error(t, err)
+	assert.Contains(t, out, "gateway: not answering at ")
+	assert.Equal(t, 1, caExitCode(err))
+}
+
+func TestResolveOperatingModeForDoctor(t *testing.T) {
+	cbIsolate(t)
+	assert.Equal(t, "standard", resolveOperatingModeForDoctor())
+
+	t.Setenv("KEYLATCH_MODE", "canary")
+	assert.Equal(t, "canary", resolveOperatingModeForDoctor())
+
+	t.Setenv("KEYLATCH_MODE", "bogus")
+	assert.Equal(t, "unknown", resolveOperatingModeForDoctor())
+}

@@ -1,0 +1,307 @@
+//go:build !windows
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/keylatch/keylatch/internal/brokerapi"
+	"github.com/keylatch/keylatch/internal/config"
+	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/spf13/cobra"
+)
+
+// fakeBroker stands in for the daemon: it records requests and answers them.
+type fakeBroker struct {
+	calls   []brokerapi.Request
+	handler func(brokerapi.Request) brokerapi.Response
+}
+
+func (f *fakeBroker) Call(r brokerapi.Request) (brokerapi.Response, error) {
+	// The caller wipes its buffers when done; keep what was sent.
+	r.Value = bytes.Clone(r.Value)
+	if r.Target != nil {
+		target := *r.Target
+		target.Value = bytes.Clone(target.Value)
+		r.Target = &target
+	}
+	f.calls = append(f.calls, r)
+	if f.handler != nil {
+		if resp := f.handler(r); resp.OK || resp.Code != "" {
+			return resp, nil
+		}
+	}
+	if r.Op == brokerapi.OpPresenceBegin {
+		return brokerapi.Response{OK: true, Proof: &brokerapi.Proof{ID: strings.Repeat("ab", brokerapi.ProofLen), Digest: r.Target.Digest(), Method: "fake"}}, nil
+	}
+	return brokerapi.Response{OK: true}, nil
+}
+
+func (f *fakeBroker) ops() []brokerapi.Op {
+	var out []brokerapi.Op
+	for _, c := range f.calls {
+		out = append(out, c.Op)
+	}
+	return out
+}
+
+func useFakeBroker(t *testing.T, f *fakeBroker) {
+	t.Helper()
+	prevInstalled, prevDial, prevRaw := brokerInstalled, dialBroker, dialRawBroker
+	brokerInstalled = func(llmcontext.Lookup) bool { return true }
+	dialBroker = func(llmcontext.Lookup) (brokerCaller, error) { return f, nil }
+	dialRawBroker = dialBroker
+	t.Cleanup(func() { brokerInstalled, dialBroker, dialRawBroker = prevInstalled, prevDial, prevRaw })
+}
+
+func run(t *testing.T, cmd *cobra.Command, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(args)
+	cmd.SetContext(context.Background())
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func stdinPipe(t *testing.T, content string) *os.File {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(content); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	t.Cleanup(func() { _ = r.Close() })
+	return r
+}
+
+func TestBrokerNotInstalled(t *testing.T) {
+	prev := brokerInstalled
+	brokerInstalled = func(llmcontext.Lookup) bool { return false }
+	defer func() { brokerInstalled = prev }()
+	for name, cmd := range map[string]*cobra.Command{
+		"adopt":          newBrokerAdoptCmd(),
+		"export-to-user": newBrokerExportToUserCmd(),
+		"rotate-keys":    newBrokerRotateKeysCmd(),
+	} {
+		if _, err := run(t, cmd); err == nil || !strings.Contains(err.Error(), "setup broker") {
+			t.Errorf("%s without a broker = %v", name, err)
+		}
+	}
+	st := brokerDaemonState(llmcontext.DefaultLookup)
+	if st.Mode != "in-user" || st.Reachable {
+		t.Fatalf("state without a broker = %+v", st)
+	}
+	var out bytes.Buffer
+	renderBrokerDaemon(&out, brokerDaemonStatus{Mode: "in-user"})
+	if !strings.Contains(out.String(), "not a boundary") {
+		t.Fatalf("in-user rendering = %q", out.String())
+	}
+}
+
+func TestBrokerStatusReportsTheDaemon(t *testing.T) {
+	f := &fakeBroker{handler: func(r brokerapi.Request) brokerapi.Response {
+		return brokerapi.Response{OK: true, Status: &brokerapi.Status{Version: "1.2.3", KeyID: "abcd", Policy: "signed", Presence: "polkit", Secrets: 4}}
+	}}
+	useFakeBroker(t, f)
+	root := newBrokerCmd()
+	root.PersistentFlags().Bool("json", false, "")
+	out, err := run(t, root, "status")
+	if err != nil || !strings.Contains(out, "mode: broker") || !strings.Contains(out, "master key abcd") || !strings.Contains(out, "4 secret(s)") {
+		t.Fatalf("status: %v (%s)", err, out)
+	}
+	root = newBrokerCmd()
+	root.PersistentFlags().Bool("json", false, "")
+	out, err = run(t, root, "status", "--json")
+	var parsed struct {
+		Daemon brokerDaemonStatus `json:"daemon"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &parsed) != nil || parsed.Daemon.Mode != "broker" || !parsed.Daemon.Reachable || parsed.Daemon.Secrets != 4 {
+		t.Fatalf("status --json: %v (%s)", err, out)
+	}
+
+	// An installed broker that does not answer is reported, not hidden.
+	prev := dialBroker
+	dialBroker = func(llmcontext.Lookup) (brokerCaller, error) { return nil, errors.New("connection refused") }
+	defer func() { dialBroker = prev }()
+	st := brokerDaemonState(llmcontext.DefaultLookup)
+	if st.Mode != "broker" || st.Reachable || !strings.Contains(st.Error, "refused") {
+		t.Fatalf("unreachable state = %+v", st)
+	}
+	var text bytes.Buffer
+	renderBrokerDaemon(&text, st)
+	if !strings.Contains(text.String(), "not reachable") {
+		t.Fatalf("rendering = %q", text.String())
+	}
+	dialBroker = func(llmcontext.Lookup) (brokerCaller, error) {
+		return &fakeBroker{handler: func(brokerapi.Request) brokerapi.Response { return brokerapi.Response{Code: brokerapi.CodeRefused} }}, nil
+	}
+	if st := brokerDaemonState(llmcontext.DefaultLookup); st.Reachable {
+		t.Fatalf("a refusing daemon is not reachable: %+v", st)
+	}
+}
+
+func TestRotateKeysAndInstallCommands(t *testing.T) {
+	f := &fakeBroker{handler: func(r brokerapi.Request) brokerapi.Response {
+		if r.Op == brokerapi.OpRotateKeys {
+			return brokerapi.Response{OK: true, Status: &brokerapi.Status{KeyID: "feed"}}
+		}
+		return brokerapi.Response{}
+	}}
+	useFakeBroker(t, f)
+	out, err := run(t, newBrokerRotateKeysCmd())
+	if err != nil || !strings.Contains(out, "now feed") {
+		t.Fatalf("rotate-keys: %v (%s)", err, out)
+	}
+	if got := f.ops(); len(got) != 2 || got[1] != brokerapi.OpRotateKeys {
+		t.Fatalf("requests = %v", got)
+	}
+
+	prev := brokerEuid
+	brokerEuid = func() int { return 1000 }
+	defer func() { brokerEuid = prev }()
+	wantErr := "sudo keylatch setup broker"
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		wantErr = "runs on Linux, macOS and Windows only"
+	}
+	if _, err := run(t, newBrokerInstallCmd()); err == nil || !strings.Contains(err.Error(), wantErr) {
+		t.Fatalf("install without root = %v", err)
+	}
+}
+
+func TestUserSourceReadsPolicyAndShreds(t *testing.T) {
+	cfgDir := t.TempDir()
+	env := func(k string) string {
+		if k == "KEYLATCH_CONFIG_DIR" {
+			return cfgDir
+		}
+		return ""
+	}
+	s := &userSource{cfg: config.Default(), env: env}
+
+	if files, err := s.PolicyFiles(); err != nil || files != nil {
+		t.Fatalf("no policy = %v, %v", files, err)
+	}
+	if head, err := s.AuditHead(); err != nil || head != "" {
+		t.Fatalf("no audit log = %q, %v", head, err)
+	}
+	if n, err := s.RevokeTokens(context.Background()); err != nil || n != 0 {
+		t.Fatalf("no token store = %d, %v", n, err)
+	}
+
+	policyD := filepath.Join(cfgDir, "policy.d")
+	if err := os.MkdirAll(policyD, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"github.json": `{"connection":"github"}`, "readme.txt": "x"} {
+		if err := os.WriteFile(filepath.Join(policyD, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := s.PolicyFiles()
+	if err != nil || len(files) != 2 || string(files["policy.json"]) != `{"default_deny":true}` {
+		t.Fatalf("documents only = %v, %v", files, err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "policy.json"), []byte(`{"default_deny":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if files, _ = s.PolicyFiles(); string(files["policy.json"]) != `{"default_deny":false}` {
+		t.Fatalf("policy.json = %q", files["policy.json"])
+	}
+
+	// Shred removes the key material and reports what it removed.
+	for _, p := range []string{paths.AuditSalt(env), paths.GatewaySigningKey(env), paths.KeyringPath(env), paths.KeyringIdentityPath(env)} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("secret-key-material"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := inUserLeftovers(env)
+	if len(left) != 4 {
+		t.Fatalf("leftovers = %v", left)
+	}
+	gone, err := s.Shred()
+	if err != nil || len(gone) < 4 {
+		t.Fatalf("Shred = %v, %v", gone, err)
+	}
+	if after := inUserLeftovers(env); len(after) != 0 {
+		t.Fatalf("after shredding: %v", after)
+	}
+	if again, err := s.Shred(); err != nil || len(again) != 0 {
+		t.Fatalf("a second shred = %v, %v", again, err)
+	}
+	if ok, err := shredFile(filepath.Join(cfgDir, "never-existed")); ok || err != nil {
+		t.Fatalf("shredFile of a missing file = %v, %v", ok, err)
+	}
+}
+
+func TestShredOverwritesBeforeRemoving(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(path, []byte("AAAAAAAAAAAA"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Keep a second name for the same inode so the overwritten content stays observable.
+	alias := path + ".link"
+	if err := os.Link(path, alias); err != nil {
+		t.Skipf("hard links are not supported here: %v", err)
+	}
+	if ok, err := shredFile(path); !ok || err != nil {
+		t.Fatalf("shredFile = %v, %v", ok, err)
+	}
+	got, err := os.ReadFile(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(got, []byte("A")) || len(got) != 12 {
+		t.Fatalf("the file was removed without being overwritten: %q", got)
+	}
+}
+
+func TestBrokerFailureMapsCodes(t *testing.T) {
+	for code, want := range map[string]string{
+		brokerapi.CodePresenceRequired: "x: boom",
+		brokerapi.CodeRefused:          "x: boom",
+		brokerapi.CodeNotFound:         "x: boom",
+		brokerapi.CodeBadRequest:       "x: boom",
+		brokerapi.CodeUnavailable:      "x: boom",
+	} {
+		if err := brokerFailure("x", brokerapi.Response{Code: code, Error: "boom"}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s = %v", code, err)
+		}
+	}
+}
+
+func TestVerifyBrokerTicket(t *testing.T) {
+	f := &fakeBroker{handler: func(r brokerapi.Request) brokerapi.Response {
+		if r.Ticket == "good" {
+			return brokerapi.Response{OK: true, Session: &brokerapi.SessionInfo{PID: 77, Start: 88}}
+		}
+		return brokerapi.Response{Code: brokerapi.CodeRefused, Error: "the ticket is not valid"}
+	}}
+	useFakeBroker(t, f)
+	tk, err := verifyBrokerTicket(llmcontext.DefaultLookup, "good")
+	if err != nil || tk.PID != 77 || tk.ProcessStart != 88 {
+		t.Fatalf("verify = %+v, %v", tk, err)
+	}
+	if _, err := verifyBrokerTicket(llmcontext.DefaultLookup, "bad"); !errors.Is(err, llmcontext.ErrTicketInvalid) {
+		t.Fatalf("a bad ticket = %v", err)
+	}
+	if got, err := verifySessionTicket(llmcontext.DefaultLookup, "good"); err != nil || got.PID != 77 {
+		t.Fatalf("verifySessionTicket with a broker = %+v, %v", got, err)
+	}
+}

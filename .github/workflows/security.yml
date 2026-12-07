@@ -1,0 +1,353 @@
+name: Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch: {}
+
+concurrency:
+  group: security-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+# CI runners have no OS keyring. Steps that bootstrap a throwaway vault run
+# scripts/ci-operator-config.sh first, which writes the operator config that
+# allows a plaintext vault key; no environment variable can.
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 detect --no-git --source=/repo --config=/repo/.gitleaks.toml --verbose
+
+  canary-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: check canary strings not leaked outside canary package
+        # Exclusion rationale:
+        #   canary/   — canonical source of all KEYLATCH_CANARY_* definitions
+        #   release/  — internal/release/selftest.go embeds canary IDs for self-test validation
+        #   sidecar/  — internal/sidecar/events/mux.go embeds one canary ID to verify IPC
+        #               scrubbing; sidecar relays opaque byte streams only; see targeted scan below
+        run: |
+          grep -r "KEYLATCH_CANARY_" . \
+            --include="*.go" \
+            --exclude-dir=canary \
+            --exclude-dir=release \
+            --exclude-dir=sidecar \
+            | grep -v "_test.go" \
+            | grep -v ":[[:space:]]*//" \
+          && { echo "ERROR: canary string leaked outside canary package"; exit 1; } \
+          || true
+
+  sidecar-canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: sidecar canary scan
+        run: go test ./internal/sidecar/... -run TestCanary -v -count=1
+
+  security-suite:
+    # Runs every test behind the securitysuite build tag. Some of them are
+    # known to fail, so the run reports its per-test results in the job
+    # summary without failing the job; the marker count below does block.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: security suite
+        run: bash scripts/ci/security-suite.sh
+
+  docs-leak-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: scan docs for accidentally committed tokens
+        run: bash release-checks/docs-scan.sh
+
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+      - name: govulncheck
+        run: govulncheck ./...
+
+  web-audit:
+    # Web dependency vulnerability audit — the govulncheck job above covers
+    # the Go module graph; this covers the web/ (Vite/bun) dependency tree.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+          cache: true
+          cache-dependency-path: web/bun.lock
+      - name: bun install
+        run: cd web && bun install --frozen-lockfile
+      - name: bun audit
+        # Hard-gate on CRITICAL advisories only. The shipped web artifact is a
+        # static bundle; the remaining lower-severity advisories are in build/
+        # test tooling (vite, vitest, jsdom) that never ships and currently
+        # needs breaking major upgrades to clear. Lower this threshold once
+        # those upstreams land non-breaking fixes.
+        run: cd web && bun audit --audit-level=critical
+
+  licences:
+    # THIRD_PARTY_NOTICES.md must match what the generator writes from the
+    # lockfiles, every shipped crate and npm package must declare an allowed
+    # licence, and the repository SBOM must pass the licence policy.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SYFT_VERSION: 1.54.0
+      SYFT_SHA256: 54a87372498168b2d033e876fd41fa4e8035b872699e525a57046e1f2f09c860
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+          cache: true
+          cache-dependency-path: web/bun.lock
+      - name: bun install
+        run: cd web && bun install --frozen-lockfile --ignore-scripts
+      - name: third-party notices are up to date
+        run: go run ./scripts/notices -check
+      - name: install syft
+        run: |
+          set -euo pipefail
+          curl -sSfL -o "$RUNNER_TEMP/syft.tar.gz" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  $RUNNER_TEMP/syft.tar.gz" | sha256sum --strict -c -
+          tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
+          sudo install -m 0755 "$RUNNER_TEMP/syft" /usr/local/bin/syft
+      # The notices step above downloaded every Go module, so syft reads their
+      # licences from the module cache.
+      - name: repository SBOM passes the licence policy
+        env:
+          SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES: "true"
+        run: |
+          set -euo pipefail
+          syft scan dir:. --output "cyclonedx-json=$RUNNER_TEMP/source.cdx.json"
+          bash scripts/ci/check-sbom-licences.sh "$RUNNER_TEMP/source.cdx.json"
+
+  integration-keychain:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: keychain integration tests
+        env:
+          KEYLATCH_E2E_KEYCHAIN: '1'
+        run: go test ./internal/backend/keychain/... -run Integration
+
+  integration-op:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 1Password integration tests
+        env:
+          KEYLATCH_E2E_OP: '1'
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: go test ./internal/backend/op/... -run Integration
+
+  integration-bw:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/vaultwarden.yml
+
+  # The three cloud-only backends have no emulator, so each runs its live suite
+  # against a throwaway account. Until the owner adds the secrets the jobs fail
+  # on purpose: REQUIRED=1 turns a missing setting into a failure, not a skip.
+  integration-doppler:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: backends-live
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Doppler live compliance suite
+        env:
+          KEYLATCH_E2E_DOPPLER_REQUIRED: '1'
+          KEYLATCH_E2E_DOPPLER_TOKEN: ${{ secrets.DOPPLER_TEST_TOKEN }}
+          KEYLATCH_E2E_DOPPLER_PROJECT: ${{ secrets.DOPPLER_TEST_PROJECT }}
+          KEYLATCH_E2E_DOPPLER_CONFIG: ${{ secrets.DOPPLER_TEST_CONFIG }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/doppler/ -run '^TestLiveCompliance$' -v
+
+  integration-gcp-sm:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: backends-live
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Write the service-account key outside the workspace
+        env:
+          GCP_SM_TEST_KEY: ${{ secrets.GCP_SM_TEST_KEY }}
+        run: |
+          umask 077
+          printf '%s' "$GCP_SM_TEST_KEY" > "$RUNNER_TEMP/gcp-sm-key.json"
+          echo "KEYLATCH_E2E_GCP_SM_CREDENTIALS_FILE=$RUNNER_TEMP/gcp-sm-key.json" >> "$GITHUB_ENV"
+      - name: GCP Secret Manager live compliance suite
+        env:
+          KEYLATCH_E2E_GCP_SM_REQUIRED: '1'
+          KEYLATCH_E2E_GCP_SM_PROJECT: ${{ secrets.GCP_SM_TEST_PROJECT }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/gcpsm/ -run '^TestLiveCompliance$' -v
+
+  integration-bws:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: backends-live
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build the pinned bws CLI
+        # Built from the crates.io release with its lockfile, so no unchecked binary is downloaded.
+        run: |
+          cargo install bws --version 1.0.0 --locked --root "$RUNNER_TEMP/bws"
+          echo "$RUNNER_TEMP/bws/bin" >> "$GITHUB_PATH"
+      - name: Bitwarden Secrets Manager live compliance suite
+        env:
+          KEYLATCH_E2E_BWS_REQUIRED: '1'
+          KEYLATCH_E2E_BWS_ACCESS_TOKEN: ${{ secrets.BWS_TEST_ACCESS_TOKEN }}
+          KEYLATCH_E2E_BWS_PROJECT_ID: ${{ secrets.BWS_TEST_PROJECT_ID }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/bws/ -run '^TestLiveCompliance$' -v
+
+  integration-azure-kv:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: backends-live
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Azure Key Vault live compliance suite
+        env:
+          KEYLATCH_E2E_AZURE_KV_REQUIRED: '1'
+          KEYLATCH_E2E_AZURE_KV_VAULT_URL: ${{ secrets.AZURE_KV_TEST_VAULT_URL }}
+          KEYLATCH_E2E_AZURE_KV_TENANT_ID: ${{ secrets.AZURE_KV_TEST_TENANT_ID }}
+          KEYLATCH_E2E_AZURE_KV_CLIENT_ID: ${{ secrets.AZURE_KV_TEST_CLIENT_ID }}
+          KEYLATCH_E2E_AZURE_KV_CLIENT_SECRET: ${{ secrets.AZURE_KV_TEST_CLIENT_SECRET }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/azurekv/ -run '^TestLiveCompliance$' -v
+
+  integration-op-connect:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: backends-live
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 1Password Connect live compliance suite
+        env:
+          KEYLATCH_E2E_OP_CONNECT_REQUIRED: '1'
+          KEYLATCH_E2E_OP_CONNECT_URL: ${{ secrets.OP_CONNECT_TEST_HOST }}
+          KEYLATCH_E2E_OP_CONNECT_TOKEN: ${{ secrets.OP_CONNECT_TEST_TOKEN }}
+          KEYLATCH_E2E_OP_CONNECT_VAULT_ID: ${{ secrets.OP_CONNECT_TEST_VAULT_ID }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/opconnect/ -run '^TestLiveCompliance' -v
+
+  integration-backends:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/backends-live.yml
+
+  fuzz:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: fuzz vault path
+        run: go test -fuzz=FuzzCanonicalize -fuzztime=10m ./internal/vault/path/...
+      - name: fuzz vault meta
+        run: go test -fuzz=FuzzAADSerializer -fuzztime=10m ./internal/vault/meta/...
+      - name: fuzz audit
+        run: go test -fuzz=FuzzAuditLineParser -fuzztime=10m ./internal/audit
+      - name: fuzz guard hook
+        run: go test -fuzz=FuzzHookDecision -fuzztime=10m ./internal/guard/hook
+      - name: fuzz broker requests
+        run: go test ./internal/brokerapi -run '^$' -fuzz '^FuzzBrokerRequest$' -fuzztime=10m
+      - name: fuzz control frames
+        run: go test ./internal/control -run '^$' -fuzz '^FuzzControlFrame$' -fuzztime=10m
+      - name: fuzz peer identity parsing
+        run: go test ./internal/brokerd -run '^$' -fuzz '^FuzzPeerIdentity$' -fuzztime=10m
+      - name: fuzz policy parsing
+        run: go test ./internal/policy -run '^$' -fuzz '^FuzzPolicyParse$' -fuzztime=10m
+      - name: fuzz template parsing
+        run: go test ./internal/registry -run '^$' -fuzz '^FuzzTemplateParse$' -fuzztime=10m

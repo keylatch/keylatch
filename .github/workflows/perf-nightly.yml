@@ -1,0 +1,133 @@
+name: Performance
+
+# Guards what the gateway and the placeholder tunnel add to a request.
+#
+#   benchmarks  the gateway and placeholder benchmarks on the base and on the
+#               head, compared with benchstat; fails on a time/op regression
+#               over 20% that is statistically significant
+#   budget      asserts the added-latency and streaming budgets
+#   soak        two hours of one request a second with the session token renewed
+#               every ten minutes; fails on request errors or heap and
+#               goroutine growth (nightly and manual runs only)
+#
+# See docs/performance.md.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      soak_duration:
+        description: "Soak length, as a Go duration (default 2h)"
+        required: false
+        default: "2h"
+  pull_request:
+    paths:
+      - "internal/gateway/**"
+      - "internal/placeholder/**"
+      - "tests/soak/**"
+      - "scripts/ci/benchgate/**"
+      - ".github/workflows/perf-nightly.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BENCHSTAT: golang.org/x/perf/cmd/benchstat@v0.0.0-20250813145418-2f7363a06fe1
+
+jobs:
+  benchmarks:
+    name: benchmarks against the base
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check out the base
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PR_BASE_SHA" ]; then
+            base="$PR_BASE_SHA"
+          else
+            base="$(git rev-list -1 --before='24 hours ago' HEAD)"
+            [ -n "$base" ] || base="$(git rev-parse HEAD~1)"
+          fi
+          echo "base: $base"
+          git worktree add "$RUNNER_TEMP/base" "$base"
+      - name: Benchmark the base
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          go test -run '^$' -bench . -benchmem -count=10 ./internal/gateway/ ./internal/placeholder/ | tee "$RUNNER_TEMP/base.txt"
+      - name: Benchmark the head
+        run: |
+          go test -run '^$' -bench . -benchmem -count=10 ./internal/gateway/ ./internal/placeholder/ | tee "$RUNNER_TEMP/head.txt"
+      - name: Compare
+        run: |
+          if ! grep -q '^Benchmark' "$RUNNER_TEMP/base.txt"; then
+            echo "The base has no benchmarks to compare against; the head results stand as the first baseline."
+            exit 0
+          fi
+          cd "$RUNNER_TEMP"
+          go run "$BENCHSTAT" base.txt head.txt | tee benchstat.txt
+          {
+            echo '### benchstat (base vs head)'
+            echo '```'
+            cat benchstat.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cd "$GITHUB_WORKSPACE"
+          go run ./scripts/ci/benchgate -threshold 20 < "$RUNNER_TEMP/benchstat.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: benchmarks
+          path: |
+            ${{ runner.temp }}/base.txt
+            ${{ runner.temp }}/head.txt
+            ${{ runner.temp }}/benchstat.txt
+          if-no-files-found: ignore
+
+  budget:
+    name: latency budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KEYLATCH_PERF_BUDGET: "1"
+      KEYLATCH_PERF_GATEWAY_P99_MS: ${{ vars.KEYLATCH_PERF_GATEWAY_P99_MS }}
+      KEYLATCH_PERF_PLACEHOLDER_P99_MS: ${{ vars.KEYLATCH_PERF_PLACEHOLDER_P99_MS }}
+      KEYLATCH_PERF_TTFB_MS: ${{ vars.KEYLATCH_PERF_TTFB_MS }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Assert the budget
+        run: go test -count=1 -run 'TestPerfBudget' -v ./internal/gateway/ ./internal/placeholder/
+
+  soak:
+    name: soak
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      KEYLATCH_SOAK_DURATION: ${{ inputs.soak_duration || '2h' }}
+      KEYLATCH_SOAK_RENEW_INTERVAL: 10m
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run the soak
+        run: go test -tags soak -count=1 -timeout 145m -v ./tests/soak/

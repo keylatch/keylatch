@@ -1,0 +1,377 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://keylatch.dev/schemas/provider-template/v1",
+  "title": "ProviderConnectionTemplate",
+  "description": "Schema for a Keylatch provider connection template.",
+  "type": "object",
+  "required": [
+    "provider",
+    "display_name",
+    "category",
+    "secret_fields",
+    "auth_flow",
+    "storage_path_tpl",
+    "trust_level",
+    "runtime_support"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "provider": {
+      "type": "string",
+      "description": "Kebab-case lowercase provider slug.",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "display_name": {
+      "type": "string",
+      "description": "Human-readable provider name."
+    },
+    "category": {
+      "type": "string",
+      "description": "Provider category, e.g. ai, observability, storage, cdn, workspace."
+    },
+    "description": {
+      "type": "string"
+    },
+    "docs_url": {
+      "type": "string",
+      "format": "uri"
+    },
+    "docs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "credentials_url": { "type": "string", "format": "uri" },
+        "scopes_url":      { "type": "string", "format": "uri" }
+      }
+    },
+    "secret_fields": {
+      "type": "array",
+      "description": "Fields whose values are stored as secrets in the vault.",
+      "items": {
+        "type": "object",
+        "required": ["name", "required", "sensitive"],
+        "additionalProperties": false,
+        "properties": {
+          "name":        { "type": "string" },
+          "label":       { "type": "string" },
+          "description": { "type": "string" },
+          "required":    { "type": "boolean" },
+          "env_var":     { "type": "string" },
+          "sensitive":   { "type": "boolean" },
+          "secret_kind": {
+            "type": "string",
+            "enum": [
+              "bearer_token",
+              "webhook_signing_secret",
+              "client_secret",
+              "service_account_json",
+              "personal_token",
+              "refresh_token",
+              "api_key"
+            ]
+          },
+          "required_scopes": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "config_fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "required"],
+        "additionalProperties": false,
+        "properties": {
+          "name":        { "type": "string" },
+          "label":       { "type": "string" },
+          "description": { "type": "string" },
+          "required":    { "type": "boolean" },
+          "default":     { "type": "string" },
+          "env_var":     { "type": "string" },
+          "prefix":      { "type": "boolean", "description": "name is a prefix; any field named <name><suffix> is stored as config" }
+        }
+      }
+    },
+    "env_mappings": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "auth_flow": {
+      "type": "string",
+      "enum": [
+        "api_key",
+        "oauth_browser",
+        "oauth_device",
+        "basic",
+        "bearer",
+        "certificate",
+        "custom"
+      ]
+    },
+    "auth_placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "in":     { "type": "string", "enum": ["header", "query"] },
+        "name":   { "type": "string" },
+        "scheme": { "type": "string" }
+      }
+    },
+    "storage_path_tpl": {
+      "type": "string",
+      "description": "Go template string for the vault storage path."
+    },
+    "trust_level": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4
+    },
+    "unavailable": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Why no runtime serves this provider. A template that sets it is listed and can store a credential, but run refuses it with this reason."
+    },
+    "multi_account": {
+      "type": "boolean"
+    },
+    "runtime_support": {
+      "type": "object",
+      "required": ["preferred"],
+      "additionalProperties": false,
+      "properties": {
+        "preferred": {
+          "type": "string",
+          "enum": ["gateway", "placeholder", "adapter", "minted", "contained"]
+        },
+        "supported": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["gateway", "placeholder", "adapter", "minted", "contained"]
+          }
+        },
+        "sdk_routes": { "type": "boolean" },
+        "default_runtime":  { "type": "string" },
+        "runtime_reason":   { "type": "string" },
+        "gateway_supported":{ "type": "boolean" }
+      }
+    },
+    "sdk_compat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "language": { "type": "string" },
+        "package":  { "type": "string" },
+        "version":  { "type": "string" }
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name":        { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "actions": {
+      "type": "object",
+      "description": "Action catalog — named HTTP operations available via keylatch run --action.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["method", "path"],
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": ["GET", "POST", "PUT", "DELETE", "PATCH"]
+          },
+          "path": { "type": "string", "pattern": "^/" },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type":     { "type": "string", "enum": ["string", "integer", "boolean"] },
+                "required": { "type": "boolean" },
+                "in":       { "type": "string", "enum": ["query", "path", "body"] }
+              }
+            }
+          },
+          "response_schema": { "type": "string" }
+        }
+      }
+    },
+    "gateway_actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name":                   { "type": "string" },
+          "description":            { "type": "string" },
+          "sdk_path":               { "type": "string" },
+          "method":                 { "type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+          "upstream_path":          { "type": "string" },
+          "exchange_strategy":      { "type": "string" },
+          "max_access_token_ttl":   { "type": "string" },
+          "required_scopes":        { "type": "array", "items": { "type": "string" } },
+          "masking_profile":        { "type": "string" },
+          "allowed_fields":         { "type": "array", "items": { "type": "string" } },
+          "risk_label":             { "type": "string" },
+          "untrusted_content_source": { "type": "boolean" },
+          "llm_session_deny":       { "type": "boolean" }
+        }
+      }
+    },
+    "allowed_command_prefixes": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "injection_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["env_var", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "env_var": { "type": "string" },
+          "source":  { "type": "string" }
+        }
+      }
+    },
+    "redaction": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pattern", "replacement"],
+        "additionalProperties": false,
+        "properties": {
+          "pattern":     { "type": "string" },
+          "replacement": { "type": "string" }
+        }
+      }
+    },
+    "overbroad_scopes": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "rate_limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests_per_minute": { "type": "integer" },
+        "burst_size":          { "type": "integer" }
+      }
+    },
+    "hosts": {
+      "type": "array",
+      "description": "Authorities (host[:port], default port 443) a secret may be substituted toward. A leading *. matches one or more labels.",
+      "items": { "type": "string" }
+    },
+    "slots": {
+      "type": "array",
+      "description": "Request positions where a secret field may be substituted.",
+      "items": {
+        "type": "object",
+        "required": ["field", "in", "hosts"],
+        "additionalProperties": false,
+        "properties": {
+          "field":  { "type": "string" },
+          "in":     { "type": "string", "enum": ["header", "query", "basic"] },
+          "name":   { "type": "string" },
+          "scheme": { "type": "string" },
+          "part":   { "type": "string", "enum": ["user", "password"] },
+          "hosts":  { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "placeholder_shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prefix":     { "type": "string" },
+        "min_length": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "field_placeholders": {
+      "type": "object",
+      "description": "Per secret field placeholder shape; opt_in fields get a placeholder only when a session asks for them.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "prefix":     { "type": "string" },
+          "min_length": { "type": "integer", "minimum": 0 },
+          "opt_in":     { "type": "boolean" }
+        }
+      }
+    },
+    "adapter": {
+      "type": "object",
+      "required": ["kind", "field", "hosts"],
+      "additionalProperties": false,
+      "properties": {
+        "kind":  { "type": "string", "enum": ["postgres", "mysql", "redis", "ssh_agent", "git_credential", "docker_credential"] },
+        "field": { "type": "string" },
+        "hosts": { "type": "array", "items": { "type": "string" } },
+        "username": { "type": "string" }
+      }
+    },
+    "minted_fields": {
+      "type": "array",
+      "description": "Credential fields Keylatch produces at use time; slots and adapters may bind them, and they are never stored or supplied.",
+      "items": { "type": "string" }
+    },
+    "deny_routes": {
+      "type": "array",
+      "description": "Provider routes that create, read or list credentials or keys. The gateway refuses them, and a template that exposes such a route in an action without listing it here fails validation. Each entry is a path, optionally prefixed by an HTTP method and a space; * matches one path segment and a final ** matches the rest.",
+      "items": { "type": "string", "pattern": "^([A-Z]+ )?/" }
+    },
+    "allow_routes": {
+      "type": "array",
+      "description": "When set, the only provider routes a request may use while it carries the credential through a placeholder session; every other route is answered 403 route_not_allowed. Each entry is an HTTP method and a path (GET /v1/models/*); * matches within one path segment and a final ** matches the rest. deny_routes still applies.",
+      "items": { "type": "string", "pattern": "^[A-Z]+ /" }
+    },
+    "forward_headers": {
+      "type": "array",
+      "description": "Extra inbound header names the gateway forwards to the provider. Names that look like credentials are never forwarded.",
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9-]+$" }
+    },
+    "env_class": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default":   { "type": "string", "enum": ["test", "dev", "prod"] },
+        "by_prefix": { "type": "object", "additionalProperties": { "type": "string", "enum": ["test", "dev", "prod"] } }
+      }
+    },
+    "test_strategy": {
+      "type": "object",
+      "required": ["kind", "endpoint"],
+      "additionalProperties": false,
+      "properties": {
+        "kind":     { "type": "string", "enum": ["http_get", "http_post", "sdk_call", "github_app"] },
+        "endpoint": { "type": "string" },
+        "expect": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "status_code": { "type": "integer" },
+            "markers": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

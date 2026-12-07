@@ -1,0 +1,156 @@
+name: Publish Packages
+
+# Points the Homebrew tap, the Scoop bucket and winget at a published,
+# cosign-signed release. Called by release.yml after publish; dispatch it by
+# hand to move package managers back to an earlier signed release.
+#
+# Secrets (set by the owner):
+#   PACKAGE_REPOS_TOKEN  a keylatch org bot account's token with contents:write
+#                        on keylatch/homebrew-tap and keylatch/scoop only
+#   WINGET_PR_TOKEN      the same bot's token for opening pull requests to
+#                        microsoft/winget-pkgs from its fork. Without it the
+#                        winget manifests are still validated and installed on
+#                        a Windows runner, and nothing is submitted.
+#
+# winget-only renders and submits the winget manifests and leaves Homebrew and
+# Scoop alone. Release candidates use it: the first Keylatch.Keylatch
+# submission goes to Microsoft's review with the rc, while the tap and bucket
+# stay on the last stable release.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      winget-only:
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      PACKAGE_REPOS_TOKEN:
+        required: false
+      WINGET_PR_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Signed, published release tag (for example v0.1.0)
+        required: true
+        type: string
+      winget-only:
+        description: Submit only to winget (allows a release candidate tag)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-packages
+  cancel-in-progress: false
+
+env:
+  WINGETCREATE_VERSION: 1.28.1.0
+  WINGETCREATE_SHA256: 63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag }}
+      WINGET_ONLY: ${{ inputs.winget-only }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.1'
+      - name: verify the release and render manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          . release-checks/lib.sh
+          require_tag "$TAG"
+          if is_prerelease "$TAG"; then
+            [[ "$WINGET_ONLY" == true && "$TAG" == *-rc.* ]] || die "pre-releases are not published to package managers; a release candidate goes to winget alone, with winget-only"
+          fi
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == "false" ]] || die "release $TAG is not published"
+          sums="keylatch-${TAG#v}_checksums.txt"
+          mkdir -p "$RUNNER_TEMP/pkg"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/pkg" --pattern "$sums" --pattern "$sums.sig" --pattern "$sums.pem"
+          cosign_verify_blob "$RUNNER_TEMP/pkg/$sums" || die "release $TAG has no valid signature on $sums"
+          bash release-checks/render-package-manifests.sh "$TAG" "$RUNNER_TEMP/pkg/$sums" "$RUNNER_TEMP/pkg/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: winget-manifests
+          path: ${{ runner.temp }}/pkg/out/winget/
+          if-no-files-found: error
+      - name: update Homebrew tap
+        if: ${{ !inputs.winget-only }}
+        env:
+          PUSH_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
+        run: bash release-checks/push-package-manifest.sh keylatch/homebrew-tap Formula/keylatch.rb "$RUNNER_TEMP/pkg/out/keylatch.rb" "$TAG"
+      - name: update Scoop bucket
+        if: ${{ !inputs.winget-only }}
+        env:
+          PUSH_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
+        run: bash release-checks/push-package-manifest.sh keylatch/scoop bucket/keylatch.json "$RUNNER_TEMP/pkg/out/keylatch.json" "$TAG"
+
+  # winget has no per-org repository: a release is a pull request to
+  # microsoft/winget-pkgs. The manifests are validated and installed here first;
+  # Microsoft's own pipeline then runs its checks on the pull request.
+  winget:
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: winget-manifests
+          path: manifests
+      - name: make sure winget is present
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-Module -Name Microsoft.WinGet.Client -Force -Scope AllUsers -Repository PSGallery
+            Repair-WinGetPackageManager -AllUsers -Latest
+          }
+          winget --version
+      - name: validate the manifests
+        shell: pwsh
+        run: |
+          winget validate --manifest manifests
+          if ($LASTEXITCODE -ne 0) { throw "winget validate failed" }
+      - name: install from the local manifests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          winget settings --enable LocalManifestFiles
+          winget install --manifest manifests --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget install failed" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\keylatch.exe'
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw "the installed keylatch does not run" }
+      - name: submit to winget-pkgs
+        shell: pwsh
+        env:
+          WINGET_PR_TOKEN: ${{ secrets.WINGET_PR_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:WINGET_PR_TOKEN) {
+            "::notice::WINGET_PR_TOKEN is not set: the manifests were validated and installed, and nothing was submitted"
+            exit 0
+          }
+          $wc = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
+          Invoke-WebRequest -Uri "https://github.com/microsoft/winget-create/releases/download/v$env:WINGETCREATE_VERSION/wingetcreate.exe" -OutFile $wc
+          $sum = (Get-FileHash -Algorithm SHA256 $wc).Hash.ToLowerInvariant()
+          if ($sum -ne $env:WINGETCREATE_SHA256) { throw "wingetcreate.exe checksum $sum does not match" }
+          & $wc submit --token $env:WINGET_PR_TOKEN --prtitle "New version: Keylatch.Keylatch version $($env:TAG.TrimStart('v'))" manifests
+          if ($LASTEXITCODE -ne 0) { throw "wingetcreate submit failed" }

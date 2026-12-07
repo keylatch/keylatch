@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "kind": "policy",
+  "policy": {
+    "mode": "enforcing",
+    "default_deny": true,
+    "rule_count": 1
+  },
+  "callers": [
+    {
+      "actor": "claude-code",
+      "caller_kind": "agent",
+      "connections": [
+        {
+          "connection": "billing-internal",
+          "known": true,
+          "hosts": [
+            "api.billing.example:443"
+          ],
+          "binding": {
+            "source": "custom",
+            "hosts": [
+              "api.billing.example:443"
+            ],
+            "slots": [
+              {
+                "field": "token",
+                "in": "header",
+                "name": "Authorization",
+                "hosts": [
+                  "api.billing.example:443"
+                ]
+              }
+            ]
+          },
+          "runtimes": [
+            {
+              "runtime": "gateway",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime gateway is not supported in this build"
+            },
+            {
+              "runtime": "placeholder",
+              "status": "allowed",
+              "restricted": false,
+              "why": "permitted by policy rule r1"
+            },
+            {
+              "runtime": "adapter",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime adapter is not supported in this build"
+            },
+            {
+              "runtime": "minted",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime minted is not supported in this build"
+            },
+            {
+              "runtime": "contained",
+              "status": "allowed",
+              "restricted": false,
+              "why": "permitted by policy rule r1"
+            },
+            {
+              "runtime": "raw",
+              "status": "denied",
+              "restricted": false,
+              "why": "uncontained raw delivery is human-only"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "rules limited by command or working directory are reported as restricted; use explain run for an exact answer"
+  ]
+}

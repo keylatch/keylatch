@@ -1,0 +1,116 @@
+package policy_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/keylatch/keylatch/internal/policy"
+)
+
+// TestRuntimeModeLLM_S817 tests the full matrix:
+// 4 actors × 4 capabilities × 5 runtimes with LLMSession=true.
+//
+// Expected outcomes (read-class always denied; inject varies by runtime):
+// - read/export/_.reveal/_.dump: always denied regardless of runtime.
+// - inject: depends on rule.LLMSessions[runtime] setting.
+func TestRuntimeModeLLM_S817(t *testing.T) {
+	actors := []string{
+		"claude-code",
+		"codex",
+		"llm-session",
+		"unknown-non-tty",
+	}
+	readClassCaps := []string{
+		"read",
+		"export",
+		"db.credentials.reveal",
+		"db.dump",
+	}
+	runtimes := []string{
+		"gateway",
+		"placeholder",
+		"minted",
+		"adapter",
+	}
+
+	// Policy: deny the placeholder runtime in LLM sessions, allow others.
+	ruleWithLLMSessions := policy.Rule{
+		ID:           "llm-runtime-rule",
+		Actor:        "*",
+		Connections:  []string{"*"},
+		Capabilities: []string{"inject"},
+		LLMSessions: map[string]string{
+			"gateway":     "allow",
+			"placeholder": "deny",
+			"minted":      "allow",
+			"adapter":     "allow",
+		},
+	}
+	p := policy.Policy{
+		SchemaVersion: 1,
+		Mode:          policy.ModeEnforcing,
+		DefaultDeny:   true,
+		Rules:         []policy.Rule{ruleWithLLMSessions},
+	}
+
+	// --- Read-class capabilities: always denied for LLM sessions ---
+	for _, actor := range actors {
+		for _, cap := range readClassCaps {
+			for _, rt := range runtimes {
+				d := p.Check(policy.Request{
+					Actor:      actor,
+					Connection: "openrouter:dev",
+					Capability: cap,
+					LLMSession: true,
+					Runtime:    rt,
+				})
+				if d.Allow {
+					t.Errorf("actor=%s cap=%s runtime=%s: expected deny, got allow (reason=%q)",
+						actor, cap, rt, d.Reason)
+				}
+				// Verify stable reason string.
+				if d.Reason != "read-class capabilities are denied in LLM sessions" {
+					t.Errorf("stable reason mismatch for cap=%s: got %q", cap, d.Reason)
+				}
+			}
+		}
+	}
+
+	// --- inject capability: varies by runtime ---
+	type expectation struct {
+		runtime        string
+		wantAllow      bool
+		wantApproval   bool
+		wantDenyReason string
+	}
+	injectExpectations := []expectation{
+		{runtime: "gateway", wantAllow: true, wantApproval: false},
+		{runtime: "placeholder", wantAllow: false, wantDenyReason: "runtime placeholder denied by rule.LLMSessions"},
+		{runtime: "minted", wantAllow: true, wantApproval: false},
+		{runtime: "adapter", wantAllow: true, wantApproval: false},
+	}
+
+	for _, actor := range actors {
+		for _, exp := range injectExpectations {
+			d := p.Check(policy.Request{
+				Actor:      actor,
+				Connection: "openrouter:dev",
+				Capability: "inject",
+				LLMSession: true,
+				Runtime:    exp.runtime,
+			})
+
+			if d.Allow != exp.wantAllow {
+				t.Errorf("actor=%s runtime=%s inject: Allow=%v, want %v (reason=%q)",
+					actor, exp.runtime, d.Allow, exp.wantAllow, d.Reason)
+			}
+			if exp.wantApproval && !d.ApprovalRequired {
+				t.Errorf("actor=%s runtime=%s: expected ApprovalRequired=true", actor, exp.runtime)
+			}
+			if exp.wantDenyReason != "" && !strings.Contains(d.Reason, exp.wantDenyReason) {
+				t.Errorf("actor=%s runtime=%s deny reason mismatch: got %q, want substring %q",
+					actor, exp.runtime, d.Reason, exp.wantDenyReason)
+			}
+		}
+	}
+}

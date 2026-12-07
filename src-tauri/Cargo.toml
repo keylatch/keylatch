@@ -1,0 +1,86 @@
+[package]
+name = "keylatch-app"
+version = "0.0.0"
+edition = "2021"
+description = "Keylatch desktop shell — Tauri v2 thin shell over the Go sidecar"
+authors = ["Keylatch Contributors"]
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "keylatch_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+serde_json = "1"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-log = "2"
+tauri-plugin-process = "2"
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Parse broker approval expiry timestamps.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+# HMAC-SHA256 IPC authentication
+hmac = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+
+# CBOR framing for IPC
+ciborium = "0.2"
+
+# URL parsing (for WebView navigation policy)
+url = "2"
+
+# Hex encoding (for audit label HMAC)
+hex = "0.4"
+
+# Error handling
+thiserror = "1"
+
+# Temporary files (for tests)
+tempfile = "3"
+
+# Logging
+log = "0.4"
+
+# HTTP client for approval watcher (sync, no tokio dependency)
+ureq = { version = "2", features = ["json"] }
+
+# Unix-specific: process signals
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Windows: IPC over Unix sockets and named pipes
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1.2.1"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# The mock runtime, for tests that build plugins without a display or the platform web view.
+tauri = { version = "2", features = ["test"] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+# Links the system extension activation. Set only for a build that embeds the Endpoint
+# Security extension in the macOS bundle; every other build leaves it out.
+endpoint-security = []
+# Opens the WebView2 DevTools port on Windows for the desktop end-to-end test, which
+# attaches its WebDriver there. Set only for that test's build; never for a release.
+e2e-devtools = []

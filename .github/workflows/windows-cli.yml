@@ -1,0 +1,175 @@
+name: Windows CLI
+
+# Builds keylatch.exe, keylatchd.exe and docker-credential-keylatch.exe for
+# Windows (amd64 and arm64) and signs them with Azure Artifact Signing, before
+# goreleaser archives them. release.yml calls this
+# only when the repository variable RELEASE_WINDOWS_SIGNED is "true" and hands
+# the binaries to goreleaser through scripts/release-go.sh, so the zip, the
+# checksums, the SBOMs and the signatures that follow cover the signed bytes.
+# With the variable unset the release keeps the unsigned binaries that
+# goreleaser cross-compiles on Linux, and this workflow does not run.
+#
+# A missing signing value or a signature that does not verify fails the job;
+# nothing here uses continue-on-error.
+#
+# workflow_dispatch builds on any branch and never touches a release. It signs
+# only when signing-environment names an environment that allows the ref.
+#
+# Signing inputs come from the GitHub Environment named by signing-environment:
+#   secrets    AZURE_CLIENT_ID, AZURE_TENANT_ID
+#   variables  AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE
+# The job logs in to Azure over OIDC; no long-lived credential is stored.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release tag (vX.Y.Z) stamped into the binaries.
+        required: true
+        type: string
+      require-signing:
+        description: Fail unless the binaries are signed and verified.
+        required: false
+        type: boolean
+        default: true
+      signing-environment:
+        description: GitHub Environment holding the signing values. Empty builds unsigned.
+        required: false
+        type: string
+        default: desktop-signing
+      ref:
+        description: Commit to build. Empty builds the calling ref.
+        required: false
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version stamped into the binaries.
+        required: false
+        type: string
+        default: v0.0.0-dryrun
+      require-signing:
+        description: Fail unless the binaries are signed (needs the signing environment on this ref).
+        required: false
+        type: boolean
+        default: false
+      signing-environment:
+        description: GitHub Environment holding the signing values. Empty builds unsigned.
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    environment: ${{ inputs.signing-environment }}
+    permissions:
+      contents: read
+      id-token: write # federated login to Azure Artifact Signing
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+          cache: true
+          cache-dependency-path: web/bun.lock
+      - name: windows signing setup
+        id: win
+        uses: ./.github/actions/windows-signing
+        with:
+          require: ${{ inputs.require-signing }}
+          # Values are read only when an environment is named.
+          client-id: ${{ inputs.signing-environment != '' && secrets.AZURE_CLIENT_ID || '' }}
+          tenant-id: ${{ inputs.signing-environment != '' && secrets.AZURE_TENANT_ID || '' }}
+          endpoint: ${{ inputs.signing-environment != '' && vars.AZURE_SIGNING_ENDPOINT || '' }}
+          account: ${{ inputs.signing-environment != '' && vars.AZURE_SIGNING_ACCOUNT || '' }}
+          profile: ${{ inputs.signing-environment != '' && vars.AZURE_SIGNING_PROFILE || '' }}
+      - name: build keylatch, keylatchd and the Docker credential helper
+        env:
+          VERSION: ${{ inputs.version }}
+          MACOS_SIGNED: ${{ vars.RELEASE_MACOS_SIGNED == 'true' }}
+          WINDOWS_SIGNED: ${{ vars.RELEASE_WINDOWS_SIGNED == 'true' }}
+        run: |
+          set -euo pipefail
+          bash scripts/sync-embedded-ui.sh
+          go mod tidy
+          version="${VERSION#v}"
+          date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          pkg=github.com/keylatch/keylatch/internal/version
+          # The same published-assets list goreleaser gives the other builds;
+          # empty for a version that is not a release tag (a dry run).
+          assets=""
+          if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            assets="$(bash scripts/release/published-assets.sh --compact "$VERSION" "$MACOS_SIGNED" "$WINDOWS_SIGNED")"
+          fi
+          onboarding=github.com/keylatch/keylatch/internal/onboarding
+          for arch in amd64 arm64; do
+            mkdir -p "dist-windows/$arch"
+            for bin in keylatch keylatchd; do
+              CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build \
+                -tags embedded_ui,production,release \
+                -ldflags "-s -w -X '$pkg.Version=$version' -X '$pkg.Commit=$(git rev-parse HEAD)' -X '$pkg.BuildDate=$date' -X '$onboarding.PublishedAssetsJSON=$assets'" \
+                -o "dist-windows/$arch/$bin.exe" "./cmd/$bin"
+            done
+            # The same flags goreleaser uses for this helper on other platforms.
+            CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -tags production,release -ldflags "-s -w" \
+              -o "dist-windows/$arch/docker-credential-keylatch.exe" ./cmd/docker-credential-keylatch
+          done
+      - name: sign the binaries
+        if: steps.win.outputs.sign == 'true'
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($arch in 'amd64', 'arm64') {
+            foreach ($f in 'keylatch.exe', 'keylatchd.exe', 'docker-credential-keylatch.exe') {
+              pwsh -NoProfile -NonInteractive -File packaging/windows/sign.ps1 "dist-windows/$arch/$f"
+              if ($LASTEXITCODE -ne 0) { throw "signing $arch/$f failed" }
+            }
+          }
+      - name: verify the Authenticode signatures
+        if: steps.win.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe not found in the Windows SDK' }
+          foreach ($arch in 'amd64', 'arm64') {
+            foreach ($f in 'keylatch.exe', 'keylatchd.exe', 'docker-credential-keylatch.exe') {
+              $path = "dist-windows/$arch/$f"
+              & $signtool.FullName verify /pa /all /tw /v $path
+              if ($LASTEXITCODE -ne 0) { throw "$arch/$f does not verify" }
+              $sig = Get-AuthenticodeSignature -LiteralPath $path
+              if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
+                throw "${arch}/${f}: signature status $($sig.Status), timestamped: $([bool]$sig.TimeStamperCertificate)"
+              }
+              "{0}/{1}: {2}" -f $arch, $f, $sig.SignerCertificate.Subject
+            }
+          }
+      - name: run the built binary
+        run: dist-windows/amd64/keylatch.exe --version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-binaries
+          path: dist-windows/
+          if-no-files-found: error

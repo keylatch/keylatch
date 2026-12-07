@@ -1,0 +1,211 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: keylatch
+
+before:
+  hooks:
+    - bash scripts/sync-embedded-ui.sh
+    - go mod tidy
+
+builds:
+  - id: keylatch
+    main: ./cmd/keylatch
+    binary: keylatch
+    # darwin binaries come from the macOS runner (cgo, for Touch ID presence).
+    gobinary: scripts/release-go.sh
+    # Never add `experimental`: it compiles unfinished team and trust features.
+    tags:
+      - embedded_ui
+      - production
+      - release
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w
+      - -X 'github.com/keylatch/keylatch/internal/version.Version={{.Version}}'
+      - -X 'github.com/keylatch/keylatch/internal/version.Commit={{.Commit}}'
+      - -X 'github.com/keylatch/keylatch/internal/version.BuildDate={{.Date}}'
+      # What the release publishes, for the onboarding copy: release.yml sets
+      # PUBLISHED_ASSETS_JSON from scripts/release/published-assets.sh --compact
+      # (one line, no spaces or single quotes). Empty outside a release.
+      - -X 'github.com/keylatch/keylatch/internal/onboarding.PublishedAssetsJSON={{ index .Env "PUBLISHED_ASSETS_JSON" }}'
+
+  # keylatchd is the Tauri desktop sidecar. It is declared in
+  # src-tauri/tauri.conf.json as externalBin and must be copied into
+  # src-tauri/binaries/ at Tauri bundle time.
+  - id: keylatchd
+    main: ./cmd/keylatchd
+    binary: keylatchd
+    gobinary: scripts/release-go.sh
+    # Never add `experimental`: it compiles unfinished team and trust features.
+    tags:
+      - embedded_ui
+      - production
+      - release
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w
+      - -X 'github.com/keylatch/keylatch/internal/version.Version={{.Version}}'
+      - -X 'github.com/keylatch/keylatch/internal/version.Commit={{.Commit}}'
+      - -X 'github.com/keylatch/keylatch/internal/version.BuildDate={{.Date}}'
+
+  # Conformance test build of keylatch: it takes the GitHub API root from
+  # KEYLATCH_TEST_GITHUB_API_URL, so it is published only as its own archive,
+  # never in the packages, the images or the default archives.
+  - id: keylatch-testendpoint
+    main: ./cmd/keylatch
+    binary: keylatch
+    tags:
+      - embedded_ui
+      - production
+      - release
+      - mint_test_endpoint
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64]
+    ldflags:
+      - -s -w
+      - -X 'github.com/keylatch/keylatch/internal/version.Version={{.Version}}'
+      - -X 'github.com/keylatch/keylatch/internal/version.Commit={{.Commit}}'
+      - -X 'github.com/keylatch/keylatch/internal/version.BuildDate={{.Date}}'
+
+  # docker-credential-keylatch is the Docker credential helper behind
+  # "credsStore": "keylatch". It prints placeholders, never real credentials.
+  - id: docker-credential-keylatch
+    main: ./cmd/docker-credential-keylatch
+    binary: docker-credential-keylatch
+    gobinary: scripts/release-go.sh
+    tags:
+      - production
+      - release
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w
+
+archives:
+  - id: default
+    ids: [keylatch, keylatchd, docker-credential-keylatch]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - THIRD_PARTY_NOTICES.md
+
+  - id: testendpoint
+    ids: [keylatch-testendpoint]
+    formats: [tar.gz]
+    name_template: "keylatch-testendpoint_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+# .deb and .rpm packages carry the broker's units, system user definition and
+# polkit policy. The postinstall script creates the keylatch user and reloads
+# systemd; starting the broker stays with 'sudo keylatch setup broker'.
+nfpms:
+  - id: keylatch-linux
+    package_name: keylatch
+    ids: [keylatch, keylatchd, docker-credential-keylatch]
+    formats: [deb, rpm]
+    vendor: Keylatch
+    homepage: https://github.com/keylatch/keylatch
+    maintainer: Keylatch <security@keylatch.dev>
+    description: Brokered credentials for AI agents
+    license: Apache-2.0
+    bindir: /usr/bin
+    file_name_template: "keylatch_{{ .Version }}_linux_{{ .Arch }}{{ .ConventionalExtension }}"
+    dependencies:
+      - systemd
+    recommends:
+      - polkitd
+    # keylatch-desktop bundles this CLI and the same broker files, so the two
+    # are never installed together. On Debian, Conflicts plus Replaces lets apt
+    # swap one for the other. nfpm writes replaces as rpm Obsoletes, which would
+    # say this smaller package supersedes the desktop one, so rpm gets only
+    # Conflicts; keylatch-desktop's own Obsoletes: keylatch covers the swap there.
+    conflicts:
+      - keylatch-desktop
+    overrides:
+      deb:
+        replaces:
+          - keylatch-desktop
+    contents:
+      - src: packaging/linux/systemd/keylatchd.service
+        dst: /usr/lib/systemd/system/keylatchd.service
+      - src: packaging/linux/systemd/keylatchd.socket
+        dst: /usr/lib/systemd/system/keylatchd.socket
+      - src: packaging/linux/systemd/keylatch-sandbox.service
+        dst: /usr/lib/systemd/system/keylatch-sandbox.service
+      - src: packaging/linux/systemd/keylatch-sandbox.socket
+        dst: /usr/lib/systemd/system/keylatch-sandbox.socket
+      - src: packaging/linux/sysusers.d/keylatch.conf
+        dst: /usr/lib/sysusers.d/keylatch.conf
+      - src: packaging/linux/polkit/dev.keylatch.policy
+        dst: /usr/share/polkit-1/actions/dev.keylatch.policy
+    scripts:
+      postinstall: packaging/linux/scripts/postinstall.sh
+      postremove: packaging/linux/scripts/postremove.sh
+
+checksum:
+  name_template: "keylatch-{{ .Version }}_checksums.txt"
+  algorithm: sha256
+
+changelog:
+  use: github
+
+# The release stays a draft until the publish job in release.yml has attached
+# and verified every signature, SBOM and provenance file. Homebrew and Scoop
+# are updated afterwards by publish-packages.yml, never from here.
+release:
+  draft: true
+  replace_existing_draft: true
+  footer: |
+    `keylatch-testendpoint_{{ .Version }}_linux_amd64.tar.gz` is for conformance testing only. Its
+    `keylatch --version` prints `testendpoint`, and it sends GitHub App requests to the server named
+    by `KEYLATCH_TEST_GITHUB_API_URL`. Do not install it and do not run it with real credentials.
+    The checksums list it and it is signed like the other archives.
+
+# The images are pushed only under per-architecture staging tags. The release
+# workflow scans each one and only then creates :{{ .Version }} and :latest
+# from them, so no user-facing tag exists before the scan passes.
+dockers:
+  - id: keylatch-linux-amd64
+    ids: [keylatch]
+    goos: linux
+    goarch: amd64
+    image_templates:
+      - ghcr.io/keylatch/keylatch:{{ .Version }}-amd64
+    dockerfile: Dockerfile.release
+    extra_files: [LICENSE, THIRD_PARTY_NOTICES.md]
+    use: buildx
+    build_flag_templates:
+      - --platform=linux/amd64
+  - id: keylatch-linux-arm64
+    ids: [keylatch]
+    goos: linux
+    goarch: arm64
+    image_templates:
+      - ghcr.io/keylatch/keylatch:{{ .Version }}-arm64
+    dockerfile: Dockerfile.release
+    extra_files: [LICENSE, THIRD_PARTY_NOTICES.md]
+    use: buildx
+    build_flag_templates:
+      - --platform=linux/arm64
+
+# FIPS build template
+# builds:
+#   - id: keylatch-fips
+#     tags: [fips]

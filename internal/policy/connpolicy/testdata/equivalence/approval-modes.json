@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "description": "One approval mode per caller kind, with the default runtimes.",
+  "connection": "approval-modes",
+  "default": "deny",
+  "callers": {
+    "agent": {
+      "allow": true,
+      "approval": "auto_if_contained"
+    },
+    "host": {
+      "allow": true,
+      "approval": "ask"
+    },
+    "service": {
+      "allow": true,
+      "approval": "auto"
+    },
+    "human": {
+      "allow": true,
+      "approval": "auto"
+    },
+    "machine": {
+      "allow": true,
+      "approval": "presence"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+
+if ! command -v commitlint >/dev/null 2>&1; then
+  echo "run 'bun install' at the repo root" >&2
+  exit 1
+fi
+commitlint --edit "$1"

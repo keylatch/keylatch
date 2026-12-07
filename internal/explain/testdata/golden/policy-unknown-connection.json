@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "kind": "policy",
+  "policy": {
+    "mode": "enforcing",
+    "default_deny": false,
+    "rule_count": 0
+  },
+  "callers": [
+    {
+      "actor": "human-shell",
+      "caller_kind": "human",
+      "connections": [
+        {
+          "connection": "nope",
+          "known": false,
+          "hosts": [],
+          "runtimes": [
+            {
+              "runtime": "gateway",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "connection is not known"
+            },
+            {
+              "runtime": "placeholder",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "connection is not known"
+            },
+            {
+              "runtime": "adapter",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "connection is not known"
+            },
+            {
+              "runtime": "minted",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "connection is not known"
+            },
+            {
+              "runtime": "contained",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "connection is not known"
+            },
+            {
+              "runtime": "raw",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "connection is not known"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": []
+}
