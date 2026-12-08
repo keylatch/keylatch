@@ -197,8 +197,8 @@ func syntheticFiles(tb testing.TB, n int) []File {
 
 func TestLargeCatalogLoadsAndSearchesQuickly(t *testing.T) {
 	files := syntheticFiles(t, 3000)
-	// Wall-clock budgets flake on shared CI runners under -race; -short keeps the correctness checks only.
-	timed := !testing.Short()
+	// Wall-clock budgets flake on shared CI runners under -race; -short or -race keeps the correctness checks only.
+	timed := !testing.Short() && !raceEnabled
 
 	start := time.Now()
 	entries, err := Load(files, nil)
