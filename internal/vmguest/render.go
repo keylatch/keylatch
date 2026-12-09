@@ -22,13 +22,13 @@ func renderGitConf(v validated) string {
 	return b.String()
 }
 
-const tokenGuard = `case $token in
+const valueGuard = `case $token in
 	''|*[!A-Za-z0-9._~-]*) echo "keylatch: the token file has an unexpected format" >&2; exit 1 ;;
 esac
 `
 
 func renderCredentialHelper(v validated) string {
-	return strings.NewReplacer("@TOKEN@", v.Token, "@GUARD@", tokenGuard, "@MARKER@", marker).Replace(`#!/bin/sh
+	return strings.NewReplacer("@TOKEN@", v.Token, "@GUARD@", valueGuard, "@MARKER@", marker).Replace(`#!/bin/sh
 # @MARKER@
 # git credential helper for the proxy password. It reads the token file each
 # time, so a replaced token needs no other change.
@@ -45,7 +45,7 @@ func renderGHWrapper(v validated) string {
 	}
 	return strings.NewReplacer(
 		"@MARKER@", marker, "@TOKEN@", v.Token, "@GH@", v.ghPath, "@CA@", v.CA,
-		"@HOSTPORT@", v.hostPort, "@OWNERS@", owners.String(), "@GUARD@", tokenGuard,
+		"@HOSTPORT@", v.hostPort, "@OWNERS@", owners.String(), "@GUARD@", valueGuard,
 		"@SINGLE@", singleOwner(v),
 	).Replace(`#!/bin/sh
 # @MARKER@

@@ -20,12 +20,12 @@ func Apply(c Config) error {
 		return err
 	}
 	v, _ := c.validate()
-	if err := ensureDir(v.ConfigDir, 0o700); err != nil {
+	if err := ensureDir(v.ConfigDir, true); err != nil {
 		return err
 	}
 	for _, f := range files {
 		if f.Path == v.GHWrapper {
-			if err := ensureDir(filepath.Dir(f.Path), 0o755); err != nil {
+			if err := ensureDir(filepath.Dir(f.Path), false); err != nil {
 				return err
 			}
 			if b, err := os.ReadFile(f.Path); err == nil && !bytes.Contains(b, []byte(marker)) {
@@ -93,7 +93,7 @@ func SetToken(home string, r io.Reader) error {
 	if !tokenRe.MatchString(tok) {
 		return errors.New("the token has an unexpected format")
 	}
-	if err := ensureDir(p.ConfigDir, 0o700); err != nil {
+	if err := ensureDir(p.ConfigDir, true); err != nil {
 		return err
 	}
 	return writeAtomic(p.Token, 0o600, []byte(tok+"\n"))
@@ -113,20 +113,21 @@ func removeManaged(p string) error {
 	return os.Remove(p)
 }
 
-// ensureDir creates dir (parents 0755) and fixes the mode of dir itself. A
+// ensureDir creates dir and its parents with mode 0700. With tighten, an
+// existing dir is set to 0700 as well; otherwise it is left as it is. A
 // symlink in its place is refused.
-func ensureDir(dir string, mode fs.FileMode) error {
+func ensureDir(dir string, tighten bool) error {
 	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 		return fmt.Errorf("%s is a symbolic link", dir)
 	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
-	if err := os.Mkdir(dir, mode); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	if mode == 0o700 {
-		return os.Chmod(dir, mode)
+	if tighten {
+		return os.Chmod(dir, 0o700) //nolint:gosec // a directory needs the execute bit
 	}
 	return nil
 }
@@ -140,17 +141,17 @@ func writeAtomic(p string, mode fs.FileMode, data []byte) error {
 		return err
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp)
+	defer func() { _ = os.Remove(tmp) }()
 	if _, err := f.Write(data); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Chmod(mode); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
