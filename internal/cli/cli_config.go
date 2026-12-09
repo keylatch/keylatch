@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -48,19 +49,24 @@ func loadGatewayConfig() (config.Config, error) {
 func describeConfigError(path string, err error) error {
 	var vm *config.VersionMismatch
 	msg := err.Error()
+	quoted := shQuote(path)
+	aside := fmt.Sprintf("move it aside (mv %s %s) and set the gateway up again with `keylatch gateway apply -f FILE`; its settings then no longer apply",
+		quoted, shQuote(path+".bak"))
 	switch {
+	case errors.As(err, &vm) && vm.Newer():
+		return err
 	case errors.As(err, &vm):
-		return fmt.Errorf("%w; fix: set \"version\" to %d in %s, or move the file aside (mv %s %s.bak) and run `keylatch gateway apply -f FILE`", err, vm.Want, path, path, path)
+		return fmt.Errorf("%w; fix: %s", err, aside)
 	case strings.Contains(msg, "writable by group or others"):
-		return fmt.Errorf("%w; fix: chmod 600 %s", err, path)
+		return fmt.Errorf("%w; fix: chmod 600 %s", err, quoted)
 	case strings.Contains(msg, "not owned by the current user"):
-		return fmt.Errorf("%w; fix: make the current user the owner (chown \"$USER\" %s, as root if needed)", err, path)
-	case strings.Contains(msg, "not a regular file"):
+		return fmt.Errorf("%w; fix: make the account that runs keylatch its owner (chown \"$USER\" %s, as root if needed; for a container, from the host)", err, quoted)
+	case strings.Contains(msg, "not a regular file"), errors.Is(err, syscall.ELOOP):
 		return fmt.Errorf("%w; fix: replace it with a regular file; a symlink or directory is refused", err)
 	case strings.Contains(msg, "unknown field"):
-		return fmt.Errorf("%w; fix: remove or correct that field in %s, or move the file aside (mv %s %s.bak) and run `keylatch gateway apply -f FILE`", err, path, path, path)
+		return fmt.Errorf("%w; fix: remove or correct that field in %s, or %s", err, path, aside)
 	case strings.Contains(msg, "decode config"):
-		return fmt.Errorf("%w; fix: correct the JSON in %s, or move the file aside (mv %s %s.bak) and run `keylatch gateway apply -f FILE`", err, path, path, path)
+		return fmt.Errorf("%w; fix: correct the JSON in %s, or %s", err, path, aside)
 	}
-	return fmt.Errorf("%w; fix: correct %s, or move it aside (mv %s %s.bak) and run `keylatch gateway apply -f FILE`", err, path, path, path)
+	return fmt.Errorf("%w; fix: correct %s, or %s", err, path, aside)
 }

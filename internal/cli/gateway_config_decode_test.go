@@ -54,7 +54,7 @@ func TestGatewayConfigErrorsSayHowToRecover(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"version":1}`), 0o600))
 	require.NoError(t, os.Chmod(cfgPath, 0o666))
 	_, err := loadGatewayConfig()
-	assert.ErrorContains(t, err, "chmod 600 "+cfgPath)
+	assert.ErrorContains(t, err, "chmod 600 "+shQuote(cfgPath))
 
 	require.NoError(t, os.Chmod(cfgPath, 0o600))
 	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"version":1,"bogus":true}`), 0o600))
