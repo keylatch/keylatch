@@ -266,6 +266,9 @@ jobs:
           cache: true
       - name: Build the pinned bws CLI
         # Built from the crates.io release with its lockfile, so no unchecked binary is downloaded.
+        env:
+          # The bundled oniguruma uses `int (*)()` callbacks, which C23 (GCC 15's default) rejects.
+          CFLAGS: -std=gnu17
         run: |
           cargo install bws --version 1.0.0 --locked --root "$RUNNER_TEMP/bws"
           echo "$RUNNER_TEMP/bws/bin" >> "$GITHUB_PATH"
