@@ -29,6 +29,10 @@ const DefaultGitHubAPIBase = "https://api.github.com"
 // installation token; a reply promising more is not from GitHub's contract.
 const MaxGitHubAppTokenLifetime = time.Hour
 
+// maxAccessTokenReply bounds GitHub's token reply. It describes every granted
+// repository in full, several kilobytes each, for up to 500 repositories.
+const maxAccessTokenReply = 8 << 20
+
 // expirySkew absorbs clock drift between this host and GitHub when the
 // reply's expires_at is compared against the allowed lifetime.
 const expirySkew = 2 * time.Minute
@@ -360,7 +364,7 @@ func (s *GitHubAppInstallationStrategy) postAccessToken(ctx context.Context, bod
 		return 0, nil, fmt.Errorf("github_app: http request: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAccessTokenReply))
 	if err != nil {
 		return 0, nil, fmt.Errorf("github_app: read response: %w", err)
 	}
