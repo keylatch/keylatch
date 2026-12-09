@@ -19,6 +19,7 @@ import (
 	"github.com/keylatch/keylatch/internal/backend/bw"
 	"github.com/keylatch/keylatch/internal/backend/dispatch"
 	"github.com/keylatch/keylatch/internal/bootstrap"
+	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/config"
 	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -210,6 +211,15 @@ func (r *setupRun) confirm(prompt string) (bool, error) {
 	return false, nil
 }
 
+// setupOnWSL reports whether setup runs inside WSL. Tests replace it.
+var setupOnWSL = brokerd.OnWSL
+
+// wslNotice is shown before setup saves anything on WSL. It says only what is
+// certain; the root shell is named as a possibility.
+const wslNotice = "Keylatch is running in WSL. It works here, with less protection than on ordinary Linux. " +
+	"A Windows program run by you may be able to open a root shell in this distribution (wsl -u root), " +
+	"which would get around a separate Linux account."
+
 // setupEnv describes this machine to the flow.
 var setupEnv = func() onboarding.Env {
 	return onboarding.Env{
@@ -398,6 +408,15 @@ func (r *setupRun) run() error {
 		r.say("")
 		for _, h := range r.flow.Hints() {
 			r.say("%s", h)
+		}
+	}
+	if setupOnWSL() {
+		if r.o.interactive {
+			r.say("%s", wslNotice)
+			r.say("")
+		} else {
+			r.result.Warnings = append(r.result.Warnings, wslNotice)
+			r.say("warning: %s", wslNotice)
 		}
 	}
 	brokerSet := r.c.Flags().Changed("broker")

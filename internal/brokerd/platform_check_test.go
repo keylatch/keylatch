@@ -63,7 +63,7 @@ func TestLinuxPlatformOnWSLNamesTheSetting(t *testing.T) {
 	if !errors.As(err, &pe) || !pe.WSL {
 		t.Fatalf("WSL without systemd = %#v", err)
 	}
-	for _, want := range []string{"/etc/wsl.conf", "[boot]\n  systemd=true", "wsl --shutdown", InUserModeExplanation} {
+	for _, want := range []string{"/etc/wsl.conf", "[boot]\n  systemd=true", "wsl --shutdown", "Until then keylatch runs in in-user mode."} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the WSL explanation lacks %q:\n%s", want, err)
 		}
@@ -72,6 +72,37 @@ func TestLinuxPlatformOnWSLNamesTheSetting(t *testing.T) {
 	mkdirs(t, root, "run/systemd/system")
 	if err := LinuxPlatform(root); err != nil {
 		t.Fatalf("WSL with systemd = %v", err)
+	}
+}
+
+func TestIsWSL(t *testing.T) {
+	write := func(root, name, content string) {
+		t.Helper()
+		mkdirs(t, root, filepath.Dir(name))
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  bool
+	}{
+		{"ordinary Linux", map[string]string{"proc/sys/kernel/osrelease": "6.8.0-generic\n"}, false},
+		{"kernel name", map[string]string{"proc/sys/kernel/osrelease": "5.15.153.1-microsoft-standard-WSL2\n"}, true},
+		{"proc version", map[string]string{"proc/version": "Linux version 5.15 (Microsoft@Microsoft.com)"}, true},
+		{"interop file", map[string]string{wslInterop: ""}, true},
+		{"container on a WSL host", map[string]string{"proc/sys/kernel/osrelease": "5.15-microsoft-standard-WSL2", ".dockerenv": ""}, false},
+		{"podman on a WSL host", map[string]string{"proc/sys/kernel/osrelease": "5.15-microsoft-standard-WSL2", "run/.containerenv": ""}, false},
+	}
+	for _, tc := range cases {
+		root := t.TempDir()
+		for name, content := range tc.files {
+			write(root, name, content)
+		}
+		if got := IsWSL(root); got != tc.want {
+			t.Errorf("%s: IsWSL = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

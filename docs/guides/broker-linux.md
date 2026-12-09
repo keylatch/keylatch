@@ -25,9 +25,13 @@ the same explanation and changes nothing. The deb and rpm packages still
 install; their install script prints that the broker is not available. The
 broker needs systemd.
 
-On WSL2, the broker needs systemd: add `systemd=true` under `[boot]` in
+On WSL2 the broker runs when systemd is on, and `keylatch setup` installs it
+there. Protection is lower than on ordinary Linux: a Windows program run by the
+same person may be able to get root in the distribution with `wsl -u root`,
+which would bypass the broker's separate account. Setup says so before it saves
+anything. Without systemd, add `systemd=true` under `[boot]` in
 `/etc/wsl.conf`, run `wsl --shutdown` from Windows, and run
-`sudo keylatch setup broker` again. Setup prints these steps when it finds WSL2
+`sudo keylatch setup broker` again. Setup prints this when it finds WSL2
 without systemd, and in the meantime finishes in in-user mode.
 
 What in-user mode does and does not stop is in

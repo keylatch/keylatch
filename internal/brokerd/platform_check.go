@@ -24,17 +24,16 @@ var ErrNoSystemd = errors.New("the system broker needs systemd")
 func (e *PlatformError) Is(target error) bool { return target == ErrNoSystemd }
 
 func (e *PlatformError) Error() string {
-	var b strings.Builder
-	b.WriteString("the system broker needs systemd, and " + e.Reason + ".\n")
 	if e.WSL {
-		b.WriteString(`This is WSL without systemd. To use the broker, add these lines to /etc/wsl.conf,
-run 'wsl --shutdown' from Windows, open WSL again and run 'sudo keylatch setup broker':
+		return `The system broker needs systemd, which is off in this WSL distribution.
+To turn it on, add these lines to /etc/wsl.conf, run 'wsl --shutdown' from Windows,
+open WSL again and run 'sudo keylatch setup broker':
   [boot]
   systemd=true
-`)
+Until then keylatch runs in in-user mode.
+`
 	}
-	b.WriteString(InUserModeExplanation)
-	return b.String()
+	return "the system broker needs systemd, and " + e.Reason + ".\n" + InUserModeExplanation
 }
 
 // InUserModeExplanation is what keylatch does on a machine without the broker:
@@ -58,6 +57,24 @@ See "Without the broker" in docs/security/threat-model.md.
 // wslInterop exists on WSL, where Windows programs can be started.
 const wslInterop = "proc/sys/fs/binfmt_misc/WSLInterop"
 
+// IsWSL reports whether the Linux host under root is WSL: the kernel names
+// Microsoft, or the interop file exists. A container on a WSL host shares that
+// kernel but is not WSL, so a container marker overrules both.
+func IsWSL(root string) bool {
+	for _, marker := range []string{".dockerenv", "run/.containerenv"} {
+		if _, err := os.Stat(filepath.Join(root, marker)); err == nil {
+			return false
+		}
+	}
+	for _, kernel := range []string{"proc/sys/kernel/osrelease", "proc/version"} {
+		if b, err := os.ReadFile(filepath.Join(root, kernel)); err == nil && strings.Contains(strings.ToLower(string(b)), "microsoft") {
+			return true
+		}
+	}
+	_, err := os.Stat(filepath.Join(root, wslInterop))
+	return err == nil
+}
+
 // LinuxPlatform checks that the Linux host under root can run the system
 // broker: systemd must be the running init, which it shows by creating
 // /run/systemd/system. It returns a *PlatformError when it is not. The check
@@ -66,6 +83,5 @@ func LinuxPlatform(root string) error {
 	if _, err := os.Stat(filepath.Join(root, "run/systemd/system")); err == nil {
 		return nil
 	}
-	_, err := os.Stat(filepath.Join(root, wslInterop))
-	return &PlatformError{Reason: "systemd is not running here", WSL: err == nil}
+	return &PlatformError{Reason: "systemd is not running here", WSL: IsWSL(root)}
 }
