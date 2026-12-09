@@ -21,6 +21,7 @@ import (
 	"github.com/keylatch/keylatch/internal/dockersetup"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/onboarding"
+	"github.com/keylatch/keylatch/internal/version"
 )
 
 // dockerWorld stands in for a computer with Docker: it keeps the volumes' files
@@ -49,6 +50,8 @@ func (w *dockerWorld) Output(_ context.Context, stdin io.Reader, args ...string)
 	switch {
 	case w.noDocker:
 		return nil, &dockersetup.ExitError{Err: fmt.Errorf("docker: %w", exec.ErrNotFound)}
+	case args[0] == "context":
+		return []byte("unix:///var/run/docker.sock\n"), nil
 	case args[0] == "version":
 		return []byte("1.44\n"), nil
 	case args[0] == "compose" && args[1] == "version":
@@ -90,6 +93,8 @@ func (w *dockerWorld) Output(_ context.Context, stdin io.Reader, args ...string)
 		return []byte("[]"), nil
 	case args[0] == "compose" && has("add"):
 		w.connected = true
+	case args[0] == "inspect" && strings.Contains(line, "Config.Image"):
+		return []byte(dockersetup.ImageRef(version.Version, version.ImageDigest) + "\n"), nil
 	case args[0] == "inspect" && strings.Contains(line, "Health.Status"):
 		return []byte("healthy\n"), nil
 	case args[0] == "inspect":
@@ -123,6 +128,7 @@ func dockerFixture(t *testing.T, w *dockerWorld, secrets ...string) {
 	t.Helper()
 	cdIsolate(t)
 	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
 	prevRunner, prevTTY, prevHidden := dockerRunner, setupDockerTerminal, promptHiddenFn
 	t.Cleanup(func() { dockerRunner, setupDockerTerminal, promptHiddenFn = prevRunner, prevTTY, prevHidden })
 	dockerRunner, setupDockerTerminal = w, func() bool { return true }
@@ -164,7 +170,7 @@ func TestSetupDockerFinishesAfterARealRequestAndAsksNothingTheSecondTime(t *test
 	order := []string{
 		"Keylatch will run in Docker", "ok  Docker is running", "ok  Keylatch is downloaded",
 		"1 of 3  Where do you keep your keys?", "2 of 3  Which service should your agents use? openrouter",
-		"ok  Keylatch is running", "3 of 3  Let agents in Docker use OpenRouter for 1 hour?",
+		"ok  Keylatch is running", "3 of 3  Let agents in Docker use OpenRouter for up to 30 days while they use it?",
 		"ok  A test request to OpenRouter worked", "Finished.",
 	}
 	at := 0
@@ -217,8 +223,9 @@ func TestSetupDockerSaysSavedWhenTheRequestFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, exitcode.OperationFailed, caExitCode(err))
 	assert.Contains(t, out, "Saved, not tested yet.")
-	assert.Contains(t, out, "!!  "+onboarding.ErrDockerTryFailed.Message)
-	assert.Contains(t, out, "Next: keylatch setup docker")
+	assert.Contains(t, out, "!!  OpenRouter did not accept the key.")
+	assert.Contains(t, out, "Next: docker compose --project-name keylatch-gateway")
+	assert.Contains(t, out, "connection add openrouter")
 	assert.NotContains(t, out, "Finished")
 	assert.NotContains(t, out, "ok  A test request")
 	assert.True(t, w.ran("--vault", "1password"))
@@ -328,7 +335,7 @@ func TestSetupDockerStaysWithinItsUsabilityBudget(t *testing.T) {
 	for choice, vault := range map[string]string{"1Password": "1password", "Bitwarden": "bitwarden"} {
 		w := newDockerWorld()
 		dockerFixture(t, w)
-		st, err := dockerStack()
+		st, err := dockerStack(w)
 		require.NoError(t, err)
 		st.Docker = w
 		screen := &countingScreen{choice: choice}
@@ -337,4 +344,75 @@ func TestSetupDockerStaysWithinItsUsabilityBudget(t *testing.T) {
 		assert.LessOrEqual(t, screen.asks, row.Decisions, vault)
 		assert.Equal(t, row.HiddenPastes[vault], screen.secrets, vault)
 	}
+}
+
+// worldAt is a dockerWorld that says which docker program it is.
+type worldAt struct{ *dockerWorld }
+
+func (worldAt) Path() string { return "/usr/bin/docker" }
+
+func TestSetupDockerAsksBeforeUsingASocketItDoesNotKnow(t *testing.T) {
+	sock := t.TempDir() + "/odd.sock"
+	require.NoError(t, os.WriteFile(sock, nil, 0o600))
+
+	w := newDockerWorld()
+	dockerFixture(t, w, "OP-TOKEN", "OR-KEY")
+	t.Setenv("DOCKER_HOST", "unix://"+sock)
+	out, _, err := caRun(t, strings.NewReader("no\n"), "setup", "docker")
+	require.ErrorIs(t, err, onboarding.ErrDockerSocket)
+	assert.NotContains(t, out, "Where do you keep your keys")
+	assert.False(t, w.ran("cp", "-"))
+
+	w = newDockerWorld()
+	dockerFixture(t, w, "OP-TOKEN", "OR-KEY")
+	t.Setenv("DOCKER_HOST", "unix://"+sock)
+	out, _, err = caRun(t, strings.NewReader("yes\n1\n"), "setup", "docker")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Docker at: unix://"+sock)
+	assert.Less(t, strings.Index(out, "Type \"yes\""), strings.Index(out, "Where do you keep your keys"))
+}
+
+func TestSetupDockerShowsTheDockerProgramBeforeTheFirstSecret(t *testing.T) {
+	w := newDockerWorld()
+	dockerFixture(t, w, "OP-TOKEN", "OR-KEY")
+	dockerRunner = worldAt{w}
+	out, _, err := caRun(t, strings.NewReader("1\n"), "setup", "docker")
+	require.NoError(t, err, out)
+	prog := strings.Index(out, "Docker program: /usr/bin/docker")
+	require.GreaterOrEqual(t, prog, 0, out)
+	assert.Less(t, prog, strings.Index(out, "Where do you keep your keys"))
+}
+
+func TestSetupDockerFinishedScreenIsPlain(t *testing.T) {
+	w := newDockerWorld()
+	dockerFixture(t, w, "OP-TOKEN", "OR-KEY")
+	out, _, err := caRun(t, strings.NewReader("1\n"), "setup", "docker")
+	require.NoError(t, err, out)
+	for _, want := range []string{"It ends after an hour unused", "renew", "down --volumes", "docker volume rm", "Put that container on the Docker network"} {
+		assert.Contains(t, out, want)
+	}
+	assert.NotContains(t, out, "docs/guides")
+	assert.NotContains(t, out, "... Keylatch is running", "the working line must not claim success")
+	assert.Contains(t, out, "... Starting Keylatch")
+}
+
+func TestAnInvalidChoiceIsExplained(t *testing.T) {
+	var out bytes.Buffer
+	s := &terminalScreen{in: strings.NewReader("7\nx\n2\n"), out: &out}
+	got, err := s.Ask(context.Background(), "Where?", []string{"A", "B"})
+	require.NoError(t, err)
+	assert.Equal(t, "B", got)
+	assert.Equal(t, 2, strings.Count(out.String(), "Type a number from 1 to 2"))
+}
+
+func TestACancelledRunExitsLikeAnEndedOne(t *testing.T) {
+	err := failedDocker(io.Discard, onboarding.ErrCancelled)
+	assert.Equal(t, exitcode.UserError, caExitCode(err))
+	assert.Equal(t, exitcode.OperationFailed, caExitCode(failedDocker(io.Discard, onboarding.ErrDockerStart)))
+}
+
+func TestEndOfInputAtAPromptCancels(t *testing.T) {
+	s := &terminalScreen{in: strings.NewReader(""), out: io.Discard}
+	_, err := s.Ask(context.Background(), "Where?", []string{"A"})
+	assert.ErrorIs(t, err, onboarding.ErrCancelled)
 }

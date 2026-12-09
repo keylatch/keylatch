@@ -100,9 +100,11 @@ func tarOf(t *testing.T, name string, data []byte) []byte {
 	return b.Bytes()
 }
 
-func jwt(exp int64) string {
+func jwt(exp int64) string { return jwtRenewable(exp, 0) }
+
+func jwtRenewable(exp, renew int64) string {
 	enc := base64.RawURLEncoding.EncodeToString
-	return enc([]byte(`{"alg":"HS256"}`)) + "." + enc([]byte(fmt.Sprintf(`{"exp":%d}`, exp))) + ".sig"
+	return enc([]byte(`{"alg":"HS256"}`)) + "." + enc([]byte(fmt.Sprintf(`{"exp":%d,"renew_until":%d}`, exp, renew))) + ".sig"
 }
 
 func readTar(t *testing.T, b []byte) map[string]*tar.Header {
@@ -405,7 +407,7 @@ func tryStack(t *testing.T, f *fakeDocker) *Stack {
 
 func TestTryPutsTheTokenOnStandardInputOnly(t *testing.T) {
 	tok := jwt(2_000_000)
-	f := tryDocker(tok+"\n", "200", nil)
+	f := tryDocker(tok+"\n", "{}\n200", nil)
 	if err := tryStack(t, f).Try(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +416,7 @@ func TestTryPutsTheTokenOnStandardInputOnly(t *testing.T) {
 	if !bytes.Contains(run.stdin, []byte("Authorization: Bearer "+tok)) {
 		t.Fatalf("stdin = %q", run.stdin)
 	}
-	if url := run.args[len(run.args)-1]; url != "http://172.30.5.2:7878/sdk/openrouter/api/v1/models" {
+	if url := run.args[len(run.args)-1]; url != "http://172.30.5.2:7878/sdk/openrouter/api/v1/chat/completions" {
 		t.Fatalf("url = %s", url)
 	}
 	if !contains(run.args, "keylatch-test_agents") || !contains(run.args, "--read-only") || !contains(run.args, "--pids-limit") {
@@ -423,7 +425,7 @@ func TestTryPutsTheTokenOnStandardInputOnly(t *testing.T) {
 }
 
 func TestTryFailsUnlessTheRequestWorked(t *testing.T) {
-	for _, status := range []string{"401", "502", "000", ""} {
+	for _, status := range []string{"{}\n401", "502", "0", "{}\n429", "\n402"} {
 		if err := tryStack(t, tryDocker(jwt(2_000_000), status, nil)).Try(context.Background()); !errors.Is(err, onboarding.ErrDockerTryFailed) {
 			t.Errorf("status %q: err = %v", status, err)
 		}
@@ -450,17 +452,18 @@ func TestPassLive(t *testing.T) {
 		tok string
 		ok  bool
 	}{
-		"hours left":   {jwt(now.Add(time.Hour).Unix()), true},
-		"almost out":   {jwt(now.Add(5 * time.Minute).Unix()), false},
-		"expired":      {jwt(now.Add(-time.Minute).Unix()), false},
-		"not a token":  {"nope", false},
-		"no expiry":    {"e30.e30.sig", false},
-		"bad payload":  {"a.!!.c", false},
-		"empty":        {"", false},
-		"two sections": {"a.b", false},
+		"hours left":          {jwt(now.Add(time.Hour).Unix()), true},
+		"renewable for weeks": {jwtRenewable(now.Add(time.Minute).Unix(), now.Add(700*time.Hour).Unix()), true},
+		"almost out":          {jwt(now.Add(5 * time.Minute).Unix()), false},
+		"expired":             {jwt(now.Add(-time.Minute).Unix()), false},
+		"not a token":         {"nope", false},
+		"no expiry":           {"e30.e30.sig", false},
+		"bad payload":         {"a.!!.c", false},
+		"empty":               {"", false},
+		"two sections":        {"a.b", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := newStack(t, tryDocker(tc.tok, "", nil)).PassLive(context.Background())
+			err := tryStack(t, tryDocker(tc.tok, "{}\n200", nil)).PassLive(context.Background())
 			if (err == nil) != tc.ok {
 				t.Fatalf("err = %v", err)
 			}
@@ -468,6 +471,67 @@ func TestPassLive(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 		})
+	}
+}
+
+func TestPassLiveAsksTheGatewayAndTrustsItsRefusal(t *testing.T) {
+	tok := jwt(time.Unix(1_000_000, 0).Add(time.Hour).Unix())
+	for _, code := range []string{"token_expired", "token_revoked", "token_invalid", "missing_token"} {
+		f := tryDocker(tok, `{"error":"`+code+`","message":"x"}`+"\n401", nil)
+		if err := tryStack(t, f).PassLive(context.Background()); !errors.Is(err, onboarding.ErrDockerNoToken) {
+			t.Errorf("%s: err = %v", code, err)
+		}
+	}
+	if err := tryStack(t, tryDocker(tok, `{"error":{"code":401}}`+"\n401", nil)).PassLive(context.Background()); err != nil {
+		t.Errorf("an upstream 401 is not the pass: %v", err)
+	}
+	f := tryDocker(tok, "", &ExitError{Err: errors.New("exit 125")})
+	if err := tryStack(t, f).PassLive(context.Background()); !errors.Is(err, onboarding.ErrCannotCheck) {
+		t.Errorf("a probe that could not run was taken for a dead pass: %v", err)
+	}
+}
+
+func TestTryExplainsEachFailureWithAUsefulNextStep(t *testing.T) {
+	cases := map[string]struct{ message, next string }{
+		"{}\n401":                             {"did not accept the key", "exec --interactive keylatch /keylatch connection add openrouter"},
+		`{"error":"token_expired"}` + "\n401": {"turned the pass away", "keylatch setup docker"},
+		"\n402":                               {"no credit", "keylatch setup docker"},
+		"\n429":                               {"slowing", "keylatch setup docker"},
+		"\n503":                               {"did not answer (status 503)", "logs keylatch"},
+		"\n404":                               {"status 404", "logs keylatch"},
+	}
+	for reply, want := range cases {
+		err := tryStack(t, tryDocker(jwt(2_000_000), reply, nil)).Try(context.Background())
+		var n *onboarding.NextStepError
+		if !errors.As(err, &n) || !strings.Contains(n.Message, want.message) || !strings.Contains(n.Next, want.next) {
+			t.Errorf("%q: %+v", reply, err)
+		}
+	}
+	if next := func() string {
+		var n *onboarding.NextStepError
+		errors.As(tryStack(t, tryDocker(jwt(2_000_000), "\n503", nil)).Try(context.Background()), &n)
+		return n.Next
+	}(); !strings.HasPrefix(next, "docker compose --project-name keylatch-test --project-directory ") {
+		t.Errorf("the log command is not a real one: %s", next)
+	}
+	err := tryStack(t, tryDocker(jwt(2_000_000), "", &ExitError{Err: errors.New("exit 125")})).Try(context.Background())
+	var n *onboarding.NextStepError
+	if !errors.As(err, &n) || !strings.Contains(n.Message, "could not be sent") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestTheRequestThatProvesTheKeyNeedsTheKey(t *testing.T) {
+	f := tryDocker(jwt(2_000_000), "{}\n200", nil)
+	if err := tryStack(t, f).Try(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run := f.find("run")
+	if !contains(run.args, "POST") || !strings.Contains(string(run.stdin), "chat") && !strings.Contains(string(run.stdin), "messages") {
+		t.Fatalf("the proof is not a chat request: %v %q", run.args, run.stdin)
+	}
+	if !bytes.Contains(run.stdin, []byte(`max_tokens\":1`)) {
+		t.Fatalf("the proof is not the smallest request: %q", run.stdin)
 	}
 }
 
@@ -479,7 +543,7 @@ func TestCreatePassRunsOnThePersonsTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := strings.Join(f.calls[len(f.calls)-1].args, " ")
-	for _, want := range []string{"exec keylatch /keylatch gateway token create", "--allow openrouter.models.list", "--ttl 1h", "--quiet", "--out /tokens/t/agent"} {
+	for _, want := range []string{"exec keylatch /keylatch gateway token create", "--allow openrouter.models.list", "--ttl 1h", "--renewable-for 720h", "--quiet", "--out /tokens/t/agent"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("missing %q in %s", want, line)
 		}
@@ -494,6 +558,9 @@ func TestRunningNeedsAHealthyContainer(t *testing.T) {
 		f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
 			if contains(args, "ps") {
 				return []byte("abc\n"), nil
+			}
+			if contains(args, "{{.Config.Image}}") {
+				return []byte("keylatch:test\n"), nil
 			}
 			return []byte(health + "\n"), nil
 		}}
@@ -601,36 +668,124 @@ func TestBeginTakesALockAndRemovesOnlyLabelledHolders(t *testing.T) {
 	again()
 }
 
+func targetStack(t *testing.T, host string) *Stack {
+	s := newStack(t, &fakeDocker{})
+	s.DockerHost = host
+	s.RuntimeDir = "/run/user/1000"
+	s.UID = func() int { return 1000 }
+	s.Owner = func(string) (int, error) { return 1000, nil }
+	return s
+}
+
 func TestTargetRefusesDockerOnAnotherComputer(t *testing.T) {
-	for host, want := range map[string]error{
-		"tcp://10.0.0.5:2375": onboarding.ErrDockerRemote, "ssh://me@box": onboarding.ErrDockerRemote,
-		"http://x": onboarding.ErrDockerRemote, "unix:///run/user/1000/podman/podman.sock": nil,
-		"unix:///var/run/docker.sock": nil, "npipe:////./pipe/docker_engine": nil,
-	} {
-		s := newStack(t, &fakeDocker{})
-		s.DockerHost = host
-		got, err := s.Target(context.Background())
-		if !errors.Is(err, want) && (err != nil || want != nil) {
+	for _, host := range []string{"tcp://10.0.0.5:2375", "ssh://me@box", "http://x", "unix://relative.sock", "fd://"} {
+		if _, err := targetStack(t, host).Target(context.Background()); !errors.Is(err, onboarding.ErrDockerRemote) {
 			t.Errorf("%s: err = %v", host, err)
 		}
-		if want == nil && (host == "unix:///var/run/docker.sock" || strings.HasPrefix(host, "npipe")) && got != "" {
-			t.Errorf("%s: the default host is shown as %q", host, got)
-		}
-		if host == "unix:///run/user/1000/podman/podman.sock" && got != host {
-			t.Errorf("a local socket that is not the default must be shown, got %q", got)
+	}
+}
+
+func TestTargetAcceptsTheStandardSocketsSilently(t *testing.T) {
+	for host, shown := range map[string]string{
+		"unix:///var/run/docker.sock": "", "npipe:////./pipe/docker_engine": "",
+		"unix:///run/user/1000/podman/podman.sock": "unix:///run/user/1000/podman/podman.sock",
+		"unix:///run/user/1000/docker.sock":        "unix:///run/user/1000/docker.sock",
+		"unix:///run/podman/podman.sock":           "unix:///run/podman/podman.sock",
+	} {
+		got, err := targetStack(t, host).Target(context.Background())
+		if err != nil || got != shown {
+			t.Errorf("%s: got %q, %v", host, got, err)
 		}
 	}
-	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
-		if args[0] == "context" {
-			return []byte("ssh://me@box\n"), nil
+	if _, err := targetStack(t, "unix:///run/user/1001/podman/podman.sock").Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+		t.Errorf("another user's runtime directory was accepted silently: %v", err)
+	}
+}
+
+func TestTargetNeedsConfirmationForAnotherSocketOfYourOwn(t *testing.T) {
+	s := targetStack(t, "unix:///home/me/odd.sock")
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+		t.Fatalf("err = %v", err)
+	}
+	s.ConfirmedHost = "unix:///home/me/odd.sock"
+	if _, err := s.Target(context.Background()); err != nil {
+		t.Fatalf("a confirmed socket was refused: %v", err)
+	}
+	s.Owner = func(string) (int, error) { return 0, nil }
+	s.ConfirmedHost = ""
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+		t.Fatalf("a root-owned socket needs the person's yes too: %v", err)
+	}
+}
+
+func TestTargetRefusesASocketOfSomeoneElseEvenWhenConfirmed(t *testing.T) {
+	s := targetStack(t, "unix:///tmp/evil.sock")
+	s.Owner = func(string) (int, error) { return 1001, nil }
+	s.ConfirmedHost = "unix:///tmp/evil.sock"
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
+		t.Fatalf("err = %v", err)
+	}
+	s.Owner = func(string) (int, error) { return 0, errors.New("no such file") }
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
+		t.Fatalf("a socket that cannot be checked was accepted: %v", err)
+	}
+}
+
+func TestTargetFailsClosedWhenTheContextCannotBeRead(t *testing.T) {
+	for name, on := range map[string]func([]string, []byte) ([]byte, error){
+		"error": func([]string, []byte) ([]byte, error) { return nil, errors.New("boom") },
+		"empty": func([]string, []byte) ([]byte, error) { return []byte("\n"), nil },
+	} {
+		s := newStack(t, &fakeDocker{on: on})
+		if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerStopped) {
+			t.Errorf("%s: err = %v", name, err)
 		}
-		return nil, nil
-	}}
+	}
+	f := &fakeDocker{on: func([]string, []byte) ([]byte, error) { return []byte("ssh://me@box\n"), nil }}
 	if _, err := newStack(t, f).Target(context.Background()); !errors.Is(err, onboarding.ErrDockerRemote) {
-		t.Fatalf("a remote context was let through: %v", err)
+		t.Errorf("a remote context was let through: %v", err)
 	}
-	if _, err := newStack(t, &fakeDocker{}).Target(context.Background()); err != nil {
-		t.Fatalf("the default context was refused: %v", err)
+	f = &fakeDocker{on: func([]string, []byte) ([]byte, error) { return []byte("unix:///var/run/docker.sock\n"), nil }}
+	if got, err := newStack(t, f).Target(context.Background()); err != nil || got != "" {
+		t.Errorf("the default context: %q, %v", got, err)
+	}
+}
+
+func fakeDockerOnPath(t *testing.T, mode os.FileMode) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	return dir
+}
+
+func TestNewExecResolvesOneAbsolutePath(t *testing.T) {
+	dir := fakeDockerOnPath(t, 0o755)
+	e, err := NewExec()
+	if err != nil || e.Path() != filepath.Join(dir, "docker") {
+		t.Fatalf("exec = %v, %v", e, err)
+	}
+}
+
+func TestNewExecRefusesAWorldWritableDirectoryAndARelativePath(t *testing.T) {
+	fakeDockerOnPath(t, 0o777)
+	if _, err := NewExec(); !errors.Is(err, onboarding.ErrDockerBinary) {
+		t.Fatalf("a world-writable directory: %v", err)
+	}
+	dir := fakeDockerOnPath(t, 0o755)
+	t.Chdir(dir)
+	t.Setenv("PATH", ".")
+	if _, err := NewExec(); !errors.Is(err, onboarding.ErrDockerBinary) {
+		t.Fatalf("a relative path: %v", err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := NewExec(); !errors.Is(err, onboarding.ErrDockerMissing) {
+		t.Fatalf("no docker: %v", err)
 	}
 }
 
@@ -638,6 +793,14 @@ func TestFilterEnvKeepsOnlyWhatDockerNeeds(t *testing.T) {
 	got := filterEnv([]string{"PATH=/bin", "DOCKER_HOST=unix:///s", "COMPOSE_FILE=/evil", "COMPOSE_PROJECT_NAME=x", "KEYLATCH_IMAGE=evil",
 		"KEYLATCH_SUBNET=1.2.3.0/24", "KEYLATCH_GATEWAY_IP=1.2.3.4", "KEYLATCH_PROJECT=x", "OP_SERVICE_ACCOUNT_TOKEN=t", "HOME=/h"})
 	if strings.Join(got, " ") != "PATH=/bin DOCKER_HOST=unix:///s HOME=/h" {
+		t.Fatalf("env = %v", got)
+	}
+	got = filterEnv([]string{"DOCKER_CONFIG=/c", "DOCKER_CERT_PATH=/x", "DOCKER_TLS_VERIFY=1"})
+	if len(got) != 0 {
+		t.Fatalf("DOCKER_CONFIG and the TLS settings went along without a context: %v", got)
+	}
+	got = filterEnv([]string{"DOCKER_CONFIG=/c", "DOCKER_CONTEXT=work"})
+	if strings.Join(got, " ") != "DOCKER_CONFIG=/c DOCKER_CONTEXT=work" {
 		t.Fatalf("env = %v", got)
 	}
 }
@@ -738,6 +901,89 @@ func TestConnectedNeedsAnOpenRouterConnection(t *testing.T) {
 		s.vault = Bitwarden
 		if err := s.Connected(context.Background()); (err == nil) != ok {
 			t.Errorf("%s: err = %v", out, err)
+		}
+	}
+}
+
+func TestRunningReplacesAContainerMadeFromAnOlderImage(t *testing.T) {
+	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		switch {
+		case contains(args, "ps"):
+			return []byte("abc\n"), nil
+		case contains(args, "{{.Config.Image}}"):
+			return []byte("ghcr.io/keylatch/keylatch:0.1.0\n"), nil
+		}
+		return []byte("healthy\n"), nil
+	}}
+	s := newStack(t, f)
+	s.vault = Bitwarden
+	if err := s.Running(context.Background()); !errors.Is(err, onboarding.ErrDockerStart) {
+		t.Fatalf("an old container was taken for the running one: %v", err)
+	}
+}
+
+func TestStartBuildsThe1PasswordImageAgain(t *testing.T) {
+	f := &fakeDocker{on: dockerNetworks()}
+	s := newStack(t, f)
+	s.vault = OnePass
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !f.has("up", "--detach", "--wait", "--build") {
+		t.Fatalf("calls: %v", f.calls)
+	}
+}
+
+func TestAStartFailureNamesTheRealLogCommand(t *testing.T) {
+	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		if contains(args, "up") {
+			return nil, errors.New("boom")
+		}
+		return dockerNetworks()(args, nil)
+	}}
+	s := newStack(t, f)
+	s.vault = Bitwarden
+	var n *onboarding.NextStepError
+	if err := s.Start(context.Background()); !errors.As(err, &n) || !strings.Contains(n.Next, "--project-name keylatch-test") || !strings.HasSuffix(n.Next, "logs keylatch") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestVaultSeparatesNotStoredFromCouldNotCheck(t *testing.T) {
+	for msg, want := range map[string]error{
+		"Could not find the file /secrets/ready in container x": onboarding.ErrDockerVaultLogin,
+		"Cannot connect to the Docker daemon":                   onboarding.ErrCannotCheck,
+	} {
+		f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+			if args[0] == "cp" {
+				return nil, &ExitError{Stderr: msg, Err: errors.New("exit 1")}
+			}
+			return nil, nil
+		}}
+		if _, err := newStack(t, f).Vault(context.Background()); !errors.Is(err, want) {
+			t.Errorf("%s: err = %v", msg, err)
+		}
+	}
+}
+
+func TestConnectedSeparatesNoConnectionFromCouldNotCheck(t *testing.T) {
+	s := newStack(t, &fakeDocker{on: func([]string, []byte) ([]byte, error) { return nil, errors.New("exec failed") }})
+	s.vault = Bitwarden
+	if err := s.Connected(context.Background()); !errors.Is(err, onboarding.ErrCannotCheck) {
+		t.Fatalf("err = %v", err)
+	}
+	s = newStack(t, &fakeDocker{on: func([]string, []byte) ([]byte, error) { return []byte("[]"), nil }})
+	s.vault = Bitwarden
+	if err := s.Connected(context.Background()); !errors.Is(err, onboarding.ErrKeyRequired) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRemoveCommandNamesTheProjectAndBothVolumes(t *testing.T) {
+	c := newStack(t, &fakeDocker{}).RemoveCommand()
+	for _, want := range []string{"--project-name keylatch-test", "down --volumes", "docker volume rm keylatch-test-secrets keylatch-test-tokens"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("missing %q in %s", want, c)
 		}
 	}
 }

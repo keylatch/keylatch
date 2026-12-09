@@ -11,7 +11,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+
+	"github.com/keylatch/keylatch/internal/onboarding"
 )
 
 // Runner runs the docker command.
@@ -39,12 +42,35 @@ func (e *ExitError) Error() string {
 
 func (e *ExitError) Unwrap() error { return e.Err }
 
-// Exec is the Runner that runs the docker program.
-type Exec struct{}
+// Exec is the Runner that runs one docker program, found once.
+type Exec struct{ path string }
+
+// NewExec finds the docker program once and keeps its absolute path. It refuses
+// a relative path and a program in a directory anyone can write to, since
+// whoever can put a file there could receive the vault login.
+func NewExec() (*Exec, error) {
+	p, err := exec.LookPath("docker")
+	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return nil, onboarding.ErrDockerMissing
+		}
+		return nil, onboarding.ErrDockerBinary.With(err)
+	}
+	if !filepath.IsAbs(p) {
+		return nil, onboarding.ErrDockerBinary.With(errors.New("relative path " + p))
+	}
+	if fi, err := os.Stat(filepath.Dir(p)); err != nil || fi.Mode().Perm()&0o002 != 0 {
+		return nil, onboarding.ErrDockerBinary.With(errors.New("writable directory " + filepath.Dir(p)))
+	}
+	return &Exec{path: p}, nil
+}
+
+// Path is the program that runs.
+func (e *Exec) Path() string { return e.path }
 
 // Output implements Runner.
-func (Exec) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "docker", args...)
+func (e *Exec) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, e.path, args...)
 	cmd.Env = filterEnv(os.Environ())
 	cmd.Stdin = stdin
 	var out, errb bytes.Buffer
@@ -56,8 +82,8 @@ func (Exec) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte
 }
 
 // Terminal implements Runner.
-func (Exec) Terminal(ctx context.Context, args ...string) error {
-	cmd := exec.CommandContext(ctx, "docker", args...)
+func (e *Exec) Terminal(ctx context.Context, args ...string) error {
+	cmd := exec.CommandContext(ctx, e.path, args...)
 	cmd.Env = filterEnv(os.Environ())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -73,16 +99,25 @@ func notInstalled(err error) bool { return errors.Is(err, exec.ErrNotFound) }
 var passedEnv = map[string]bool{
 	"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "TERM": true, "LANG": true, "LC_ALL": true,
 	"TMPDIR": true, "XDG_RUNTIME_DIR": true, "XDG_CONFIG_HOME": true,
-	"DOCKER_HOST": true, "DOCKER_CONTEXT": true, "DOCKER_CONFIG": true, "DOCKER_CERT_PATH": true, "DOCKER_TLS_VERIFY": true,
+	"DOCKER_HOST": true, "DOCKER_CONTEXT": true,
 	"SYSTEMROOT": true, "USERPROFILE": true, "APPDATA": true, "LOCALAPPDATA": true, "PROGRAMDATA": true,
 	"PATHEXT": true, "COMSPEC": true, "TEMP": true, "TMP": true,
 }
 
+// filterEnv keeps the allowed variables. DOCKER_CONFIG goes along only with a
+// DOCKER_CONTEXT, which is stored in it.
 func filterEnv(environ []string) []string {
+	hasContext := false
+	for _, kv := range environ {
+		if strings.HasPrefix(kv, "DOCKER_CONTEXT=") {
+			hasContext = true
+		}
+	}
 	var out []string
 	for _, kv := range environ {
 		k, _, _ := strings.Cut(kv, "=")
-		if passedEnv[strings.ToUpper(k)] {
+		k = strings.ToUpper(k)
+		if passedEnv[k] || (hasContext && k == "DOCKER_CONFIG") {
 			out = append(out, kv)
 		}
 	}

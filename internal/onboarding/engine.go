@@ -35,6 +35,8 @@ type Check struct {
 	ID string
 	// OK is the line shown when the check passes.
 	OK string
+	// Working is the line shown while Fix runs. Empty shows none.
+	Working string
 	// Test returns nil when the check passes, else a *NextStepError.
 	Test func(context.Context) error
 	// Fix repairs the check, asking the person only what it needs. Nil means
@@ -97,10 +99,12 @@ func step(ctx context.Context, c Check, ui Screen, fix bool) error {
 		progress(ui, MarkOK, c.OK)
 		return nil
 	}
-	if !fix || c.Fix == nil || errors.Is(err, ErrCancelled) {
+	// A check that could not be made is not a check that failed: fixing it
+	// would ask the person for what is already there.
+	if !fix || c.Fix == nil || errors.Is(err, ErrCancelled) || errors.Is(err, ErrCannotCheck) {
 		return err
 	}
-	progress(ui, MarkWorking, c.OK)
+	progress(ui, MarkWorking, c.Working)
 	if ferr := attempt(ctx, func(ctx context.Context) error { return c.Fix(ctx, ui) }); ferr != nil {
 		return ferr
 	}

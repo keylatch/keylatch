@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/keylatch/keylatch/internal/dockersetup"
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -20,8 +22,8 @@ import (
 	"github.com/keylatch/keylatch/internal/version"
 )
 
-// dockerRunner runs docker. Tests replace it.
-var dockerRunner dockersetup.Runner = dockersetup.Exec{}
+// dockerRunner runs docker. Nil means the docker program found on PATH; tests replace it.
+var dockerRunner dockersetup.Runner
 
 // setupDockerTerminal reports whether the person is at a terminal. Tests replace it.
 var setupDockerTerminal = stdinIsTTY
@@ -41,13 +43,14 @@ a file on this computer. Run it again at any time: it skips what is done.`,
 	}
 }
 
-func dockerStack() (*dockersetup.Stack, error) {
+func dockerStack(runner dockersetup.Runner) (*dockersetup.Stack, error) {
 	st := &dockersetup.Stack{
 		Dir:        filepath.Join(paths.ConfigDir(llmcontext.DefaultLookup), "docker"),
 		Project:    "keylatch-gateway",
 		Image:      dockersetup.ImageRef(version.Version, version.ImageDigest),
-		Docker:     dockerRunner,
+		Docker:     runner,
 		DockerHost: os.Getenv("DOCKER_HOST"),
+		RuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
 	}
 	return st, adjustDockerStack(st)
 }
@@ -63,7 +66,16 @@ func runSetupDocker(c *cobra.Command, _ []string) error {
 	if !setupDockerTerminal() {
 		return withExitCode(exitcode.UserError, onboarding.ErrTerminalRequired)
 	}
-	st, err := dockerStack()
+	out := c.OutOrStdout()
+	runner := dockerRunner
+	if runner == nil {
+		exe, err := dockersetup.NewExec()
+		if err != nil {
+			return failedDocker(out, err)
+		}
+		runner = exe
+	}
+	st, err := dockerStack(runner)
 	if err != nil {
 		return withExitCode(exitcode.UserError, err)
 	}
@@ -76,16 +88,20 @@ func runSetupDocker(c *cobra.Command, _ []string) error {
 		return withExitCode(exitcode.OperationFailed, err)
 	}
 	defer release()
-	out := c.OutOrStdout()
 	fmt.Fprintln(out, "\nKeylatch will run in Docker. Your AI agents can use your keys but never see them.")
 	fmt.Fprintln(out)
 	res := onboarding.Run(ctx, dockerPlan(st, out), &terminalScreen{in: c.InOrStdin(), out: out})
 	if res.State == onboarding.StateFinished {
-		fmt.Fprintf(out, "\nFinished. Agents in other containers can use OpenRouter through Keylatch:\n"+
-			"  address:  %s, from a container on the Docker network %s\n"+
-			"  token:    the file %s in the Docker volume %s, good for 1 hour\n"+
-			"How an agent uses them is in docs/guides/docker.md.\n",
-			st.Address(), st.Network(), st.PassFile(), st.PassVolume())
+		fmt.Fprintf(out, "\nFinished. Keylatch is running and a test request to OpenRouter worked.\n\n"+
+			"Your agents can now use OpenRouter through Keylatch without ever seeing your key.\n"+
+			"To let an agent that runs in another Docker container use it:\n"+
+			"  1. Put that container on the Docker network %q.\n"+
+			"  2. Have it call %s instead of openrouter.ai.\n"+
+			"  3. Give it the pass: the file %s in the Docker volume %q.\n"+
+			"The pass keeps working while it is used, for up to 30 days. It ends after an hour unused;\n"+
+			"run keylatch setup docker again to renew it.\n"+
+			"To remove all of this later, run:\n  %s\n",
+			st.Network(), st.Address(), st.PassFile(), st.PassVolume(), st.RemoveCommand())
 		return nil
 	}
 	if res.State == onboarding.StateSaved {
@@ -93,8 +109,21 @@ func runSetupDocker(c *cobra.Command, _ []string) error {
 	} else {
 		fmt.Fprintln(out)
 	}
-	fmt.Fprintf(out, "  !!  %s\nNext: %s\n", res.Failed.Message, res.Failed.Next)
-	return &CLIError{Class: "SetupFailed", Code: exitcode.OperationFailed, Message: res.Failed.Message, Quiet: true, Cause: res.Failed}
+	return failedDocker(out, res.Failed)
+}
+
+// failedDocker says what is wrong in one sentence with the one thing to do.
+func failedDocker(out io.Writer, err error) error {
+	var n *onboarding.NextStepError
+	if !errors.As(err, &n) {
+		n = onboarding.ErrCheckFailed
+	}
+	fmt.Fprintf(out, "  !!  %s\nNext: %s\n", n.Message, n.Next)
+	code := exitcode.OperationFailed
+	if errors.Is(n, onboarding.ErrCancelled) {
+		code = exitcode.UserError
+	}
+	return &CLIError{Class: "SetupFailed", Code: code, Message: n.Message, Quiet: true, Cause: n}
 }
 
 // dockerPlan is the checks that make Keylatch run in Docker, and the request
@@ -104,8 +133,9 @@ func dockerPlan(st *dockersetup.Stack, out io.Writer) onboarding.Plan {
 		Path: onboarding.PathDocker,
 		Checks: []onboarding.Check{
 			{ID: "docker", OK: "Docker is running", Test: st.Preflight},
-			{ID: "target", Test: func(ctx context.Context) error { return showTarget(ctx, st, out) }},
-			{ID: "image", OK: "Keylatch is downloaded", Test: st.Downloaded,
+			{ID: "target", Test: func(ctx context.Context) error { return showTarget(ctx, st, out) },
+				Fix: func(ctx context.Context, a onboarding.Asker) error { return confirmTarget(ctx, a, st) }},
+			{ID: "image", OK: "Keylatch is downloaded", Working: "Downloading Keylatch", Test: st.Downloaded,
 				Fix: func(ctx context.Context, _ onboarding.Asker) error { return st.Download(ctx) }},
 			{ID: "login", Test: func(ctx context.Context) error { _, err := st.Vault(ctx); return err },
 				Fix: func(ctx context.Context, a onboarding.Asker) error { return storeLogin(ctx, a, st) }},
@@ -121,11 +151,11 @@ func dockerPlan(st *dockersetup.Stack, out io.Writer) onboarding.Plan {
 					}
 					return st.Connect(ctx, []byte(key))
 				}},
-			{ID: "running", OK: "Keylatch is running", Test: st.Running,
+			{ID: "running", OK: "Keylatch is running", Working: "Starting Keylatch", Test: st.Running,
 				Fix: func(ctx context.Context, _ onboarding.Asker) error { return st.Start(ctx) }},
 			{ID: "pass", Test: st.PassLive,
 				Fix: func(ctx context.Context, _ onboarding.Asker) error {
-					fmt.Fprintln(out, "\n3 of 3  Let agents in Docker use OpenRouter for 1 hour?")
+					fmt.Fprintln(out, "\n3 of 3  Let agents in Docker use OpenRouter for up to 30 days while they use it?\nIt ends after an hour unused; running this command again renews it.")
 					return st.CreatePass(ctx)
 				}},
 		},
@@ -213,12 +243,15 @@ func (t *terminalScreen) Ask(ctx context.Context, prompt string, choices []strin
 		if n, err := strconv.Atoi(line); err == nil && n >= 1 && n <= len(choices) {
 			return choices[n-1], nil
 		}
+		fmt.Fprintf(t.out, "Type a number from 1 to %d, or press Enter for 1.\n", len(choices))
 	}
 }
 
 func (t *terminalScreen) Secret(ctx context.Context, prompt string) (string, error) {
 	fmt.Fprintf(t.out, "%s: ", prompt)
+	restore := restoreTerminalOnInterrupt()
 	v, err := promptHiddenFn()
+	restore()
 	fmt.Fprintln(t.out)
 	if err != nil {
 		return "", onboarding.ErrCancelled
@@ -258,6 +291,12 @@ func showTarget(ctx context.Context, st *dockersetup.Stack, out io.Writer) error
 		pin = "pinned by its digest"
 	}
 	fmt.Fprintf(out, "  Image: %s (%s)\n", st.Image, pin)
+	if p, ok := st.Docker.(interface{ Path() string }); ok {
+		fmt.Fprintf(out, "  Docker program: %s\n", p.Path())
+	}
+	if os.Getenv("DOCKER_CONTEXT") != "" && os.Getenv("DOCKER_CONFIG") != "" {
+		fmt.Fprintf(out, "  Docker settings: %s\n", os.Getenv("DOCKER_CONFIG"))
+	}
 	if host != "" {
 		fmt.Fprintf(out, "  Docker at: %s\n", host)
 	}
@@ -265,4 +304,49 @@ func showTarget(ctx context.Context, st *dockersetup.Stack, out io.Writer) error
 		fmt.Fprintf(out, "  Recipe folder: %s\n", st.Dir)
 	}
 	return nil
+}
+
+// confirmTarget asks the person to confirm a Docker socket Keylatch does not
+// know, before any secret is asked for.
+func confirmTarget(ctx context.Context, a onboarding.Asker, st *dockersetup.Stack) error {
+	host, err := st.Target(ctx)
+	if !errors.Is(err, onboarding.ErrDockerSocket) {
+		return err
+	}
+	ans, err := a.Ask(ctx, "Keylatch will send your vault login to the Docker at "+host+". Type \"yes\" if that is yours", nil)
+	if err != nil {
+		return err
+	}
+	if ans != "yes" {
+		return onboarding.ErrDockerSocket
+	}
+	st.ConfirmedHost = host
+	return nil
+}
+
+// restoreTerminalOnInterrupt makes Ctrl-C at a hidden prompt leave the terminal
+// echoing again, and stop with the code of a run the person ended. The function
+// it returns takes the guard away.
+func restoreTerminalOnInterrupt() func() {
+	fd := int(os.Stdin.Fd())
+	state, err := term.GetState(fd)
+	if err != nil {
+		return func() {}
+	}
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ch:
+			_ = term.Restore(fd, state)
+			fmt.Fprintln(os.Stderr, "\nStopped. Nothing was kept from this prompt. Run keylatch setup docker to start again.")
+			os.Exit(exitcode.UserError)
+		case <-done:
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
 }

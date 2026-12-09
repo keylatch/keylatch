@@ -11,7 +11,9 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -39,9 +41,9 @@ const (
 	readyFile  = "ready"
 	passFile   = "t/agent"
 	port       = "7878"
-	tryPath    = "/sdk/openrouter/api/v1/models"
 	passActor  = "docker-agents"
 	passTTL    = "1h"
+	passRenew  = "720h"
 	// minLife is the least time a pass must have left to be reused.
 	minLife = 10 * time.Minute
 )
@@ -60,6 +62,15 @@ type Stack struct {
 	Docker     Runner
 	// DockerHost is the DOCKER_HOST of the person's environment, if any.
 	DockerHost string
+	// RuntimeDir is the person's XDG_RUNTIME_DIR, where their own Docker or
+	// Podman socket lives.
+	RuntimeDir string
+	// ConfirmedHost is a Docker host the person has said to use.
+	ConfirmedHost string
+	// UID and Owner say who this user is and who owns a socket. Nil means the
+	// real ones.
+	UID   func() int
+	Owner func(path string) (int, error)
 	// ExtraFile is one more compose file, used only by the end-to-end test.
 	ExtraFile string
 	// Addrs lists the addresses of this computer's network interfaces.
@@ -176,7 +187,10 @@ func (s *Stack) Download(ctx context.Context) error {
 func (s *Stack) Vault(ctx context.Context) (string, error) {
 	data, err := s.copyOut(ctx, s.volume("secrets"), secretsDir, readyFile)
 	if err != nil {
-		return "", onboarding.ErrDockerVaultLogin.With(err)
+		if missing(err) {
+			return "", onboarding.ErrDockerVaultLogin.With(err)
+		}
+		return "", onboarding.ErrCannotCheck.With(err)
 	}
 	v := strings.TrimSpace(string(data))
 	if v != Bitwarden && v != OnePass {
@@ -221,10 +235,10 @@ func (s *Stack) StoreLogin(ctx context.Context, vault string, login map[string][
 func (s *Stack) Connected(ctx context.Context) error {
 	out, err := s.inGateway(ctx, nil, "connection", "list", "--json")
 	if err != nil {
-		return onboarding.ErrDockerKeyRejected.With(err)
+		return onboarding.ErrCannotCheck.With(err)
 	}
 	if !bytes.Contains(out, []byte(`"openrouter"`)) {
-		return onboarding.ErrDockerKeyRejected
+		return onboarding.ErrKeyRequired
 	}
 	return nil
 }
@@ -238,7 +252,7 @@ func (s *Stack) Connect(ctx context.Context, key []byte) error {
 	if s.running(ctx) {
 		// The gateway reads its connections when it starts.
 		if _, err := s.compose(ctx, nil, "restart", service); err != nil {
-			return onboarding.ErrDockerStart.With(err)
+			return s.startError(err)
 		}
 	}
 	return nil
@@ -252,7 +266,15 @@ func (s *Stack) Running(ctx context.Context) error {
 	}
 	out, err := s.Docker.Output(ctx, nil, "inspect", "--format", "{{.State.Health.Status}}", id)
 	if err != nil || strings.TrimSpace(string(out)) != "healthy" {
-		return onboarding.ErrDockerStart.With(err)
+		return s.startError(err)
+	}
+	if s.vault == Bitwarden {
+		// A container made from an older image is replaced, so a new release
+		// does not keep running the old one.
+		img, err := s.Docker.Output(ctx, nil, "inspect", "--format", "{{.Config.Image}}", id)
+		if err != nil || strings.TrimSpace(string(img)) != s.Image {
+			return s.startError(err)
+		}
 	}
 	return nil
 }
@@ -262,22 +284,38 @@ func (s *Stack) Start(ctx context.Context) error {
 	if err := s.ensureVolumes(ctx); err != nil {
 		return err
 	}
-	if _, err := s.compose(ctx, nil, "up", "--detach", "--wait"); err != nil {
-		return onboarding.ErrDockerStart.With(err)
+	args := []string{"up", "--detach", "--wait"}
+	if s.vault == OnePass {
+		args = append(args, "--build")
+	}
+	if _, err := s.compose(ctx, nil, args...); err != nil {
+		return s.startError(err)
 	}
 	return nil
 }
 
-// PassLive checks that the agents' pass exists and has time left.
+// PassLive checks that the agents' pass exists, has time left by what it says
+// of itself, and is accepted by the gateway. The gateway has the last word: a
+// pass unused for an hour is over whatever its claims say.
 func (s *Stack) PassLive(ctx context.Context) error {
 	tok, err := s.readPass(ctx)
 	if err != nil {
-		return onboarding.ErrDockerNoToken.With(err)
+		if missing(err) {
+			return onboarding.ErrDockerNoToken.With(err)
+		}
+		return onboarding.ErrCannotCheck.With(err)
 	}
 	defer clear(tok)
-	exp, err := expiry(tok)
-	if err != nil || exp.Sub(s.now()) < minLife {
+	end, err := expiry(tok)
+	if err != nil || end.Sub(s.now()) < minLife {
 		return onboarding.ErrDockerNoToken.With(err)
+	}
+	status, code, err := s.request(ctx, tok, "GET", modelsPath, "")
+	if err != nil {
+		return onboarding.ErrCannotCheck.With(err)
+	}
+	if tokenRefused(status, code) {
+		return onboarding.ErrDockerNoToken
 	}
 	return nil
 }
@@ -287,40 +325,121 @@ func (s *Stack) PassLive(ctx context.Context) error {
 func (s *Stack) CreatePass(ctx context.Context) error {
 	args := append(s.composeArgs(), "exec", service, "/keylatch", "gateway", "token", "create", passActor,
 		"--allow", "openrouter.models.list", "--allow", "openrouter.chat.completion",
-		"--ttl", passTTL, "--quiet", "--out", tokensDir+"/"+passFile)
+		"--ttl", passTTL, "--renewable-for", passRenew, "--quiet", "--out", tokensDir+"/"+passFile)
 	if err := s.Docker.Terminal(ctx, args...); err != nil {
 		return onboarding.ErrDockerNoToken.With(err)
 	}
 	return nil
 }
 
-// Try asks OpenRouter for its models through the gateway, from a container of
-// its own on the agents' network, calling the gateway by its address. The pass
-// goes in on standard input.
+// Try sends the smallest chat request OpenRouter will answer, through the
+// gateway, from a container of its own on the agents' network, calling the
+// gateway by its address. Only a request that needs the key proves it: the list
+// of models is public. The pass goes in on standard input.
 func (s *Stack) Try(ctx context.Context) error {
 	tok, err := s.readPass(ctx)
 	if err != nil {
 		return onboarding.ErrDockerNoToken.With(err)
 	}
 	defer clear(tok)
+	status, code, err := s.request(ctx, tok, "POST", chatPath, tryBody)
+	if err != nil {
+		return s.tryError(0, "", err)
+	}
+	if status == 200 {
+		return nil
+	}
+	return s.tryError(status, code, nil)
+}
+
+const (
+	modelsPath = "/sdk/openrouter/api/v1/models"
+	chatPath   = "/sdk/openrouter/api/v1/chat/completions"
+	tryBody    = `{"model":"openrouter/auto","messages":[{"role":"user","content":"Say ok."}],"max_tokens":1}`
+)
+
+var gatewayCodeRE = regexp.MustCompile(`^\s*\{\s*"error"\s*:\s*"([a-z_]+)"`)
+
+// request sends one request to the gateway from a throwaway container and
+// returns the status and the gateway's own error code, if the reply has one.
+func (s *Stack) request(ctx context.Context, tok []byte, method, path, body string) (int, string, error) {
 	if err := s.writeRecipe(ctx); err != nil {
-		return err
+		return 0, "", err
 	}
 	if bytes.ContainsAny(tok, "\"\\\r\n") {
-		return onboarding.ErrDockerNoToken
+		return 0, "", errors.New("the pass has characters it should not")
 	}
 	cfg := append(append([]byte(`header = "Authorization: Bearer `), tok...), '"', '\n')
+	if body != "" {
+		cfg = append(cfg, "header = \"Content-Type: application/json\"\ndata = \""+strings.ReplaceAll(body, `"`, `\"`)+"\"\n"...)
+	}
 	defer clear(cfg)
 	out, err := s.Docker.Output(ctx, bytes.NewReader(cfg), "run", "--rm", "-i", "--network", s.Network(),
 		"--read-only", "--cap-drop", "ALL", "--pids-limit", "64", "--security-opt", "no-new-privileges:true", s.probe(),
-		"-sS", "--max-time", "30", "-o", "/dev/null", "-w", "%{http_code}", "--config", "-", s.Address()+tryPath)
+		"-sS", "--max-time", "60", "-X", method, "-w", "\n%{http_code}", "--config", "-", s.Address()+path)
 	if err != nil {
-		return onboarding.ErrDockerTryFailed.With(err)
+		return 0, "", err
 	}
-	if code := strings.TrimSpace(string(out)); code != "200" {
-		return onboarding.ErrDockerTryFailed.With(fmt.Errorf("status %s", code))
+	text := strings.TrimSpace(string(out))
+	i := strings.LastIndex(text, "\n")
+	status, _ := strconv.Atoi(strings.TrimSpace(text[i+1:]))
+	var code string
+	if i > 0 {
+		if m := gatewayCodeRE.FindStringSubmatch(text[:i]); m != nil {
+			code = m[1]
+		}
 	}
-	return nil
+	return status, code, nil
+}
+
+// tokenRefused reports a reply in which the gateway itself turned the pass away.
+func tokenRefused(status int, code string) bool {
+	if status != 401 && status != 403 {
+		return false
+	}
+	return strings.HasPrefix(code, "token_") || code == "missing_token" || code == "capability_mismatch" || code == "fd_nonce_mismatch"
+}
+
+func (s *Stack) composeCommand(args string) string {
+	return "docker compose --project-name " + s.Project + " --project-directory " + s.Dir + " --file " + filepath.Join(s.Dir, "compose.yaml") + " " + args
+}
+
+// startError is a failure to start with the command that shows the log.
+func (s *Stack) startError(cause error) error {
+	e := *onboarding.ErrDockerStart
+	e.Next = s.composeCommand("logs " + service)
+	return e.With(cause)
+}
+
+// tryError says why the test request failed and what to do about it.
+func (s *Stack) tryError(status int, code string, cause error) error {
+	e := *onboarding.ErrDockerTryFailed
+	switch {
+	case cause != nil:
+		e.Message = "The test request could not be sent. Docker may be out of resources or offline."
+	case tokenRefused(status, code):
+		e.Message = "The gateway turned the pass away (" + code + "). Run this again to make a new one."
+	case status == 401 || status == 403:
+		e.Message = "OpenRouter did not accept the key. Replace it, then run this again."
+		e.Next = s.composeCommand("exec --interactive " + service + " /keylatch connection add openrouter")
+	case status == 402:
+		e.Message = "OpenRouter says the account has no credit left. Add credit on openrouter.ai, then run this again."
+	case status == 429:
+		e.Message = "OpenRouter is slowing requests down. Wait a minute, then run this again."
+	case status >= 500 || status == 0:
+		e.Message = "OpenRouter or the gateway did not answer (status " + strconv.Itoa(status) + "). Look at the log, then run this again."
+		e.Next = s.composeCommand("logs " + service)
+	default:
+		e.Message = "The gateway answered with status " + strconv.Itoa(status) + ", not success. Look at the log."
+		e.Next = s.composeCommand("logs " + service)
+	}
+	return e.With(cause)
+}
+
+// missing reports a docker error that says the file or the container is not there.
+func missing(err error) bool {
+	t := strings.ToLower(err.Error())
+	return strings.Contains(t, "could not find") || strings.Contains(t, "no such") || strings.Contains(t, "not found") || strings.Contains(t, "does not exist")
 }
 
 func (s *Stack) readPass(ctx context.Context) ([]byte, error) {
@@ -331,8 +450,9 @@ func (s *Stack) readPass(ctx context.Context) ([]byte, error) {
 	return bytes.TrimSpace(tok), nil
 }
 
-// expiry reads the expiry time of a token without checking its signature; the
-// gateway checks that.
+// expiry reads from a token, without checking its signature, the latest time
+// it can still work: its expiry, or the end of its renewal when it has one. The
+// gateway checks the token.
 func expiry(tok []byte) (time.Time, error) {
 	parts := strings.Split(string(tok), ".")
 	if len(parts) != 3 {
@@ -343,12 +463,13 @@ func expiry(tok []byte) (time.Time, error) {
 		return time.Time{}, err
 	}
 	var c struct {
-		Exp int64 `json:"exp"`
+		Exp        int64 `json:"exp"`
+		RenewUntil int64 `json:"renew_until"`
 	}
 	if err := json.Unmarshal(payload, &c); err != nil || c.Exp == 0 {
 		return time.Time{}, errors.New("no expiry")
 	}
-	return time.Unix(c.Exp, 0), nil
+	return time.Unix(max(c.Exp, c.RenewUntil), 0), nil
 }
 
 func (s *Stack) composeArgs() []string {
@@ -500,23 +621,76 @@ func (s *Stack) Begin(ctx context.Context) (func(), error) {
 }
 
 // Target says which Docker the commands go to. It refuses one on another
-// computer, since the vault login would travel there. The host is empty for
-// the default local one.
+// computer, since the vault login would travel there, and it fails closed when
+// it cannot tell. A unix socket outside the standard places must belong to root
+// or to this user, and the person must confirm it (ConfirmedHost). The host is
+// empty for the default local one.
 func (s *Stack) Target(ctx context.Context) (string, error) {
 	host := strings.TrimSpace(s.DockerHost)
 	if host == "" {
 		out, err := s.Docker.Output(ctx, nil, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
-		if err == nil {
-			host = strings.TrimSpace(string(out))
+		if err != nil {
+			return "", onboarding.ErrDockerStopped.With(err)
+		}
+		host = strings.TrimSpace(string(out))
+	}
+	switch {
+	case host == "":
+		return "", onboarding.ErrDockerStopped
+	case host == "unix:///var/run/docker.sock" || host == "npipe:////./pipe/docker_engine":
+		return "", nil
+	case strings.HasPrefix(host, "unix://"):
+		path := strings.TrimPrefix(host, "unix://")
+		if !filepath.IsAbs(path) {
+			return host, onboarding.ErrDockerRemote
+		}
+		if s.standardSocket(path) {
+			return host, nil
+		}
+		owner, err := s.socketOwner(path)
+		if err != nil || (owner != 0 && owner != s.uid()) {
+			return host, onboarding.ErrDockerSocketOwner.With(err)
+		}
+		if host != s.ConfirmedHost {
+			return host, onboarding.ErrDockerSocket
+		}
+		return host, nil
+	case strings.HasPrefix(host, "npipe://"):
+		if host != s.ConfirmedHost {
+			return host, onboarding.ErrDockerSocket
+		}
+		return host, nil
+	}
+	return host, onboarding.ErrDockerRemote
+}
+
+// standardSocket reports whether path is where Docker or Podman put their
+// socket: the system ones and the person's own runtime directory.
+func (s *Stack) standardSocket(path string) bool {
+	known := []string{"/var/run/docker.sock", "/run/docker.sock", "/run/podman/podman.sock", "/var/run/podman/podman.sock"}
+	if d := s.RuntimeDir; d != "" && filepath.IsAbs(d) {
+		known = append(known, filepath.Join(d, "docker.sock"), filepath.Join(d, "podman", "podman.sock"))
+	}
+	for _, k := range known {
+		if path == k {
+			return true
 		}
 	}
-	if host != "" && !strings.HasPrefix(host, "unix://") && !strings.HasPrefix(host, "npipe://") {
-		return host, onboarding.ErrDockerRemote
+	return false
+}
+
+func (s *Stack) uid() int {
+	if s.UID != nil {
+		return s.UID()
 	}
-	if host == "unix:///var/run/docker.sock" || host == "npipe:////./pipe/docker_engine" {
-		host = ""
+	return os.Getuid()
+}
+
+func (s *Stack) socketOwner(path string) (int, error) {
+	if s.Owner != nil {
+		return s.Owner(path)
 	}
-	return host, nil
+	return fileOwner(path)
 }
 
 // Pinned reports whether the image is named by its digest, not only by a tag.
@@ -530,4 +704,9 @@ func ImageRef(version, digest string) string {
 		ref += "@" + digest
 	}
 	return ref
+}
+
+// RemoveCommand is what takes Keylatch out of Docker again.
+func (s *Stack) RemoveCommand() string {
+	return s.composeCommand("down --volumes") + " && docker volume rm " + s.volume("secrets") + " " + s.volume("tokens")
 }

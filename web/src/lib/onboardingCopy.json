@@ -323,6 +323,11 @@
       "next": "keylatch setup"
     },
     {
+      "code": "cannot_check",
+      "message": "Keylatch could not check what is already set up, so it changed nothing. Make sure Docker works, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "check_failed",
       "message": "The check found problems.",
       "next": "keylatch doctor --fix"
@@ -351,6 +356,11 @@
       "code": "connect_verify_failed",
       "message": "Keylatch could not add this connection or could not verify it with the provider, so nothing was saved.",
       "next": "keylatch connection add"
+    },
+    {
+      "code": "docker_binary",
+      "message": "Keylatch will not run the docker program it found, because it is a relative path or sits in a folder anyone can write to.",
+      "next": "keylatch setup docker"
     },
     {
       "code": "docker_busy",
@@ -384,7 +394,7 @@
     },
     {
       "code": "docker_no_token",
-      "message": "No pass for your agents was created.",
+      "message": "No pass for your agents was created. It is made only when you type yes.",
       "next": "keylatch setup docker"
     },
     {
@@ -400,6 +410,16 @@
     {
       "code": "docker_remote",
       "message": "Docker here is on another computer. Keylatch only sets up Docker on this computer.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_socket",
+      "message": "Docker is reached through a socket Keylatch does not know. Check that it is yours and confirm it, or run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_socket_owner",
+      "message": "The Docker socket belongs to another user, so Keylatch will not use it.",
       "next": "keylatch setup docker"
     },
     {

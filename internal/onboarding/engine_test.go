@@ -35,7 +35,7 @@ func (u *fakeUI) Secret(context.Context, string) (string, error) {
 // check returns a check that records its calls in log and fails until fixed.
 func check(id string, log *[]string, broken bool, fix bool) Check {
 	fixed := !broken
-	c := Check{ID: id, OK: id + " ready", Test: func(context.Context) error {
+	c := Check{ID: id, OK: id + " ready", Working: "fixing " + id, Test: func(context.Context) error {
 		*log = append(*log, "test "+id)
 		if !fixed {
 			return ErrGatewayNotRunning
@@ -222,13 +222,37 @@ func TestWrappedCatalogueErrorKeepsItsNextStep(t *testing.T) {
 func TestACheckWithNoSuccessLineShowsNothing(t *testing.T) {
 	var log []string
 	quiet := check("q", &log, true, true)
-	quiet.OK = ""
+	quiet.OK, quiet.Working = "", ""
 	ui := &fakeUI{}
 	out := Run(context.Background(), Plan{Checks: []Check{quiet}, Prove: []Check{check("p", &log, false, false)}}, ui)
 	if out.State != StateFinished {
 		t.Fatalf("outcome = %+v", out)
 	}
 	if got := strings.Join(ui.lines, ","); got != "ok p ready" {
+		t.Fatalf("lines = %s", got)
+	}
+}
+
+func TestACheckThatCannotBeMadeIsNotFixed(t *testing.T) {
+	var log []string
+	c := check("a", &log, true, true)
+	c.Test = func(context.Context) error { return ErrCannotCheck }
+	out := Run(context.Background(), Plan{Checks: []Check{c}}, &fakeUI{})
+	if out.State != StateFailed || !errors.Is(out.Failed, ErrCannotCheck) {
+		t.Fatalf("outcome = %+v", out)
+	}
+	for _, l := range log {
+		if strings.HasPrefix(l, "fix") {
+			t.Fatalf("fixed a check that could not be made: %v", log)
+		}
+	}
+}
+
+func TestTheWorkingLineIsTheChecksOwn(t *testing.T) {
+	var log []string
+	ui := &fakeUI{}
+	Run(context.Background(), Plan{Checks: []Check{check("a", &log, true, true)}}, ui)
+	if got := strings.Join(ui.lines, ","); got != "... fixing a,ok a ready" {
 		t.Fatalf("lines = %s", got)
 	}
 }
