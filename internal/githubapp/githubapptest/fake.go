@@ -29,7 +29,7 @@ const (
 	AppID         = 4242
 	Slug          = "keylatch-fake"
 	ClientSecret  = "CLIENT-SECRET-VALUE"
-	WebhookSecret = "WEBHOOK-SECRET-VALUE"
+	WebhookSecret = "WEBHOOK-SECRET-VALUE" //nolint:gosec // G101: a marker tests look for in output, not a credential
 )
 
 type Install struct {
@@ -132,7 +132,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		var m map[string]any
 		if json.Unmarshal([]byte(r.PostForm.Get("manifest")), &m) != nil {
-			http.Error(w, "bad manifest", 422)
+			http.Error(w, "bad manifest", http.StatusUnprocessableEntity)
 			return
 		}
 		code := fmt.Sprintf("code-%d", len(f.codes)+1)
@@ -158,7 +158,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		})
 	case r.Method == http.MethodGet && p == "/app/installations":
 		if !f.appJWT(r) {
-			http.Error(w, "bad jwt", 401)
+			http.Error(w, "bad jwt", http.StatusUnauthorized)
 			return
 		}
 		f.mu.Lock()
@@ -170,7 +170,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(out)
 	case r.Method == http.MethodPost && strings.HasSuffix(p, "/access_tokens"):
 		if !f.appJWT(r) {
-			http.Error(w, "bad jwt", 401)
+			http.Error(w, "bad jwt", http.StatusUnauthorized)
 			return
 		}
 		in := f.installByID(strings.Split(p, "/")[3])
@@ -192,7 +192,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		for _, name := range req.Repositories {
 			full := in.Login + "/" + name
 			if f.Bad[full] {
-				http.Error(w, `{"message":"Unprocessable"}`, 422)
+				http.Error(w, `{"message":"Unprocessable"}`, http.StatusUnprocessableEntity)
 				return
 			}
 			repos = append(repos, map[string]any{"full_name": full})
