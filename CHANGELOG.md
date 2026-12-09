@@ -70,6 +70,14 @@ run do not hold your keys.
   [Verifying releases](docs/verifying-releases.md). The macOS and Windows builds are
   not code-signed.
 
+### Upgrade notes
+
+- `keylatch gateway up` stops, with the file and the recovery step, when `config.json` exists but
+  cannot be used: it is writable by group or others, not owned by you, not a regular file, has a
+  field this version does not know, has another `version` or fails validation. Earlier builds
+  started on defaults (loopback, no proxy) instead. Fix the file (for a mode problem,
+  `chmod 600 ~/.config/keylatch/config.json`) or move it aside and run `keylatch gateway apply -f FILE`.
+
 ### Not included
 
 - The secret backends `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and

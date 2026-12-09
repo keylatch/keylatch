@@ -57,12 +57,27 @@ func TestOpenKeyringAtReportsWhatIsMissing(t *testing.T) {
 	// The identity on offer is not the one the keyring was wrapped under.
 	caWriteIdentity(t, f.identity)
 	_, _, _, err = openKeyringAt(f.krPath, false)
-	assert.ErrorContains(t, err, "no KEK available without a passphrase")
+	assert.ErrorContains(t, err, "KEK type age-env")
 
 	// A keyring with no salt cannot be opened by a passphrase either.
 	require.NoError(t, os.WriteFile(f.krPath, []byte(`{"schema_version":2}`), 0o600))
 	_, _, _, err = openKeyringAt(f.krPath, true)
 	assert.ErrorContains(t, err, "no KEK available without a passphrase")
+}
+
+func TestOpenKeyringAtDoesNotAskForAPassphraseOfASealedKey(t *testing.T) {
+	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	noOSKeyring(t)
+	t.Setenv("KEYLATCH_AGE_IDENTITY", filepath.Join(f.root, "absent"))
+	t.Setenv("KEYLATCH_KEYRING_IDENTITY_PATH", filepath.Join(f.root, "absent-too"))
+	withInteractiveStdin(t, true)
+	caSwapStdin(t, "a passphrase nobody set\n")
+
+	_, _, _, err := openKeyringAt(f.krPath, true)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "sealed for the gateway service")
+	assert.ErrorContains(t, err, sealedKeyDoc)
+	assert.NotContains(t, err.Error(), "passphrase nobody")
 }
 
 func TestOpenKeyringAtFallsBackToAPassphraseOnStdin(t *testing.T) {

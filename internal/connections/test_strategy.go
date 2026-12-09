@@ -13,8 +13,57 @@ import (
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/broker/strategies"
+	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/registry"
+	refstore "github.com/keylatch/keylatch/internal/store"
 )
+
+// resolveRefError carries no reference, stderr or plaintext: resolver errors
+// can echo them. Cause is one of the fixed TestResult.Cause values.
+type resolveRefError struct{ Cause string }
+
+func (e *resolveRefError) Error() string {
+	return "resolve external store reference failed: " + e.Cause
+}
+
+// classifyResolveError names why a reference did not resolve. It reads the
+// error only to choose among fixed causes.
+func classifyResolveError(err error) *resolveRefError {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(err, refstore.ErrBinaryNotFound):
+		return &resolveRefError{"reference_tool_missing"}
+	case strings.Contains(msg, "sign in") || strings.Contains(msg, "signed in") || strings.Contains(msg, "authentication") || strings.Contains(msg, "unauthorized"):
+		return &resolveRefError{"reference_not_signed_in"}
+	case strings.Contains(msg, "not found") || strings.Contains(msg, "no item"):
+		return &resolveRefError{"reference_not_found"}
+	}
+	return &resolveRefError{"reference_unresolved"}
+}
+
+// resolveRef is a test seam for the resolver that reads an external store reference.
+var resolveRef = func(ctx context.Context, ref string) ([]byte, error) {
+	return refstore.NewResolver(kexec.DefaultRunner).Resolve(ctx, ref)
+}
+
+// readField reads a stored field. A field stored with --provider-ref holds a
+// reference (op://...), not the credential, so it is resolved the way the
+// gateway resolves it; the test then uses the real value.
+func readField(ctx context.Context, store Store, path string) ([]byte, error) {
+	value, _, err := store.Get(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if !refstore.IsProviderRefURI(value) {
+		return value, nil
+	}
+	resolved, rerr := resolveRef(ctx, string(value))
+	zeroBytes(value)
+	if rerr != nil {
+		return nil, classifyResolveError(rerr)
+	}
+	return resolved, nil
+}
 
 // tokenShapeRE matches high-entropy token-shaped substrings that must not
 // appear in test result markers.
@@ -65,6 +114,10 @@ func Test(ctx context.Context, provider, account, namespace string, store Store,
 	if err != nil {
 		// Map error to NetworkError — never expose raw error message.
 		result.Status = TestStatusNetworkError
+		var rre *resolveRefError
+		if errors.As(err, &rre) {
+			result.Cause = rre.Cause
+		}
 		return result, nil
 	}
 
@@ -149,7 +202,11 @@ func runHTTPStrategy(
 	if len(tmpl.SecretFields) > 0 {
 		sf := tmpl.SecretFields[0]
 		fieldPath := secretFieldPath(namespace, cat, provider, sf.Name)
-		authValue, _, err := store.Get(ctx, fieldPath)
+		authValue, err := readField(ctx, store, fieldPath)
+		var rre *resolveRefError
+		if errors.As(err, &rre) {
+			return TestResult{}, err
+		}
 		if err == nil && len(authValue) > 0 {
 			ap := tmpl.AuthPlacement
 			if ap.In == "header" { //nolint:staticcheck // QF1003: tagged switch would reduce clarity for this 2-branch case
@@ -212,7 +269,7 @@ func runGitHubAppStrategy(
 	httpClient *http.Client,
 ) (TestResult, error) {
 	tmpl, _ := registry.Get(provider)
-	keyPEM, _, err := store.Get(ctx, secretFieldPath(namespace, tmpl.Category, provider, "private_key"))
+	keyPEM, err := readField(ctx, store, secretFieldPath(namespace, tmpl.Category, provider, "private_key"))
 	if err != nil {
 		return TestResult{}, fmt.Errorf("read private_key: %w", err)
 	}
@@ -221,7 +278,7 @@ func runGitHubAppStrategy(
 	if err != nil {
 		return TestResult{Status: TestStatusInvalid}, nil
 	}
-	appID, _, err := store.Get(ctx, configFieldPath(namespace, tmpl.Category, provider, "app_id"))
+	appID, err := readField(ctx, store, configFieldPath(namespace, tmpl.Category, provider, "app_id"))
 	if err != nil {
 		return TestResult{}, fmt.Errorf("read app_id: %w", err)
 	}

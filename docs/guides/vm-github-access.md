@@ -5,6 +5,8 @@ description: Let an agent in a VM clone, push and open pull requests on GitHub w
 
 # Give a VM agent GitHub access through the placeholder listener
 
+This is an advanced setup: it runs the gateway as a service on the host, seals the vault key as a systemd credential, serves a network listener and puts a certificate authority in the VM. If you only need to keep a key out of an agent on one machine, start with [Onboarding](../get-started/onboarding.md).
+
 An agent in a VM needs `git clone`, `git push` and `gh pr create`, but the VM should not hold a GitHub token. The gateway on the host runs a placeholder listener for a GitHub App: the VM sends its GitHub traffic through it, the listener removes whatever `Authorization` the client sent and adds a short-lived GitHub App installation token that never leaves the host. The VM holds only a gateway session token that names what it may do, expires, renews itself and can be revoked by name.
 
 The placeholder listener is a listener of the gateway process: the network form of the `placeholder` mode for a machine that reaches a remote gateway. It is not a separate command and not the local placeholder session that `keylatchd` serves (see [Modes](../runtime-modes.md) and [Placeholder mode](../modes/placeholder.md#the-placeholder-listener)).
@@ -15,6 +17,8 @@ The placeholder listener is a listener of the gateway process: the network form 
 - A GitHub App installed on the account that owns the repositories, with its App ID, a private key (PEM) and the installation ID for each account.
 - A backend that holds the key, set up with `keylatch setup` (see [Onboarding](../get-started/onboarding.md)).
 - A VM that reaches the host over a host-only bridge. The examples use `10.0.2.2` as the host's address on that bridge and `10.0.2.0/24` as the VM subnet.
+- A host firewall (firewalld, ufw) that accepts the VM subnet on the gateway port (`7878`) and the proxy port (`7879`). Both drop it by default and the VM then sees "connection refused" while the gateway listens. See [host firewall](../gateway-service.md#host-firewall) for the rules and for the NAT rule that makes the gateway refuse the host.
+- If the vault key is sealed as a service credential (`kek.cred`, as in [the gateway service](../gateway-service.md#how-the-vault-opens-without-a-login)), run the host commands that open the key or the audit log (`gateway apply`, `gateway token create`, `audit tail`, `connection add`) through the [sealed-key wrapper](../gateway-service.md#run-a-command-with-the-sealed-key); they otherwise stop with "the vault key is not available to this process".
 
 Replace these placeholders everywhere they appear: `octo` (the GitHub account that owns the repositories), `octo/app` and `octo/tools` (repositories), `123456` (App ID), `7654321` (installation ID), `devbox` (the guest's name), `10.0.2.2` and `10.0.2.0/24` (addresses), and the `op-sa` credential name and path.
 
@@ -99,7 +103,7 @@ keylatch gateway token create devbox --allow github.proxy --allow github.mint \
 keylatch gateway status --json | jq -r .proxy_ca_pem > ./keylatch-proxy-ca.pem
 ```
 
-Creating a token with capabilities needs your approval at the host terminal; an agent session on the host cannot do it. `--out` writes only the token, atomically, mode 0600, and prints nothing secret. The token lives for at most an hour unless renewed, so deliver it and start renewal in the VM (below) before it expires. `github.proxy` lets the token authenticate to the proxy; `github.mint` is only needed if the guest also calls `POST /mint/github`. Copy `devbox-token` and `keylatch-proxy-ca.pem` into the VM by the means you already provision it with, then delete the host copies. The CA is public; the token is not.
+Creating a token with capabilities needs your approval at the host terminal; an agent session on the host cannot do it. With a sealed vault key, run the first command through the [wrapper](../gateway-service.md#run-a-command-with-the-sealed-key) with `--pty` (so the approval prompt reaches you) and an absolute `--out`. `--out` writes only the token, atomically, mode 0600, and prints nothing secret. The token lives for an hour and renews itself while it is used, up to the `--renewable-for` limit (a token cannot be created for longer than an hour at a time, `--ttl 8h` is refused). Deliver it and start renewal in the VM (below) before it expires. `github.proxy` lets the token authenticate to the proxy; `github.mint` is only needed if the guest also calls `POST /mint/github`. Copy `devbox-token` and `keylatch-proxy-ca.pem` into the VM by the means you already provision it with, then delete the host copies. The CA is public; the token is not.
 
 ## In the VM
 
@@ -127,7 +131,7 @@ The CA is name-constrained to the configured GitHub hosts, so trusting it does n
 openssl x509 -in keylatch-proxy-ca.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f'
 ```
 
-On the host, `keylatch gateway status --json` prints the same digest as `ca.sha256` (lowercase hex, no colons). They must match.
+On the host, `keylatch gateway status --json` prints the same digest as `proxy_ca_sha256` (lowercase hex, no colons). They must match.
 
 ### 2. Keep the token in a private file
 
@@ -195,7 +199,7 @@ Then confirm a repository outside the list fails:
 git clone https://github.com/octo/not-listed.git      # 403 repository_not_allowed
 ```
 
-On the host, `keylatch audit` shows each mint (`via: proxy`) and each denial, never the token. The service log is `journalctl --user -u keylatch-gateway`.
+On the host, `keylatch audit tail` shows each mint (`via: proxy`) and each denial, never the token. The service log is `journalctl --user -u keylatch-gateway`.
 
 ## What the VM can and cannot do
 
@@ -225,14 +229,15 @@ On the host, `keylatch audit` shows each mint (`via: proxy`) and each denial, ne
 
 | Symptom | Cause and fix |
 |---|---|
-| `CONNECT tunnel failed, response 407` | The user name is not an installation owner (`unknown_installation`), or the token is missing, expired or revoked. Check `keylatch gateway token list` on the host. |
+| `CONNECT tunnel failed, response 407` | The user name is not an installation owner, or the token is missing, expired or revoked. The host log says `unknown_installation` for the first and lists the configured owners. Check `keylatch gateway token list` on the host. |
 | 407 `installation_required` | Bearer auth with several installations on the listener. Use `http://OWNER:TOKEN@...`. |
 | `SSL certificate problem` | The proxy CA is not trusted in the VM, or the host's CA changed. Compare fingerprints and reinstall the CA from `keylatch gateway status --json`. `gh` needs the system store or `SSL_CERT_FILE`. |
-| Connection refused or timeout | The VM's address is outside `allow_source`, the listener is not on the bridge address, or the gateway is not running. `keylatch gateway status --json` on the host. |
+| Connection refused or timeout | The host firewall does not accept the VM subnet on the port (firewalld, ufw: see [host firewall](../gateway-service.md#host-firewall)), the listener is not on the bridge address, or the gateway is not running. `keylatch gateway status --json` on the host. |
+| 403 `source_not_allowed` from the host itself or from the VM | The VM's address is outside `allow_source`, or a NAT masquerade rule on the VM subnet also catches the loopback interface and changes the source the gateway sees. See [NAT on the VM subnet](../gateway-service.md#nat-on-the-vm-subnet). |
 | 403 `owner_mismatch`, `repository_not_allowed`, `route_not_allowed` | The path names another owner, a repository outside the list, or an unsupported route. Edit `gateway.json` and apply it. |
 | 403 `mint_denied` | The request exceeds the mint policy: a repository outside `allow_repos` or a permission above the ceiling. |
-| 503 `credential_unavailable` | The backend was unreachable at mint time. Check the unit and the backend credential: `keylatch gateway status --check-backend`. |
-| `renew_window_closed`, `already_renewed`, `token_invalid` on renewal | The renewal deadline passed, a second copy renewed first, the token was revoked, or it expired because the VM was off or the timer stopped for over an hour. An expired token cannot renew: create a new token on the host. |
+| 503 `credential_unavailable` | The host could not get a GitHub token. The guest is told nothing more; the host log (`journalctl --user -u keylatch-gateway`) names the cause, the connection and the owner, and what to do: the key or an `op://` reference cannot be read, GitHub refused the request (401, 403, 404, 422) or its reply did not match. HTTP 422 means a repository listed for the installation does not exist or the App is not installed on it. See [troubleshooting the proxy](../gateway-service.md#troubleshooting-the-proxy). |
+| 401 `token_expired`, `token_revoked` or `token_invalid` | The token expired because the VM was off or did not use it for longer than its lifetime, it reached its `--renewable-for` limit, or it was revoked. An expired token cannot be renewed: create a new token on the host. |
 
 ## Related
 

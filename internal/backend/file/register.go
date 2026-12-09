@@ -130,6 +130,16 @@ func LoadKeyringKEK(krPath string) (kek.KEK, error) {
 	}
 }
 
+// KeyringKEKType reports the KEK type the keyring at krPath was written with
+// ("passphrase", "age-env", "keychain", ...), or "" for a header that names none.
+func KeyringKEKType(krPath string) (string, error) {
+	kf, err := keyring.ReadHeader(krPath)
+	if err != nil {
+		return "", fmt.Errorf("read keyring header: %w", err)
+	}
+	return keyringKEKType(kf), nil
+}
+
 // keyringKEKType is the KEK type a keyring was written with.
 func keyringKEKType(kf keyring.KeyringFile) string {
 	// Roots-based keyrings (SchemaVersion=2) use trust adapters.
