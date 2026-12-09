@@ -261,7 +261,16 @@ func (s *GitHubAppInstallationStrategy) MintScopedRepos(ctx context.Context, sco
 
 	var reply accessTokenReply
 	if err := json.Unmarshal(body, &reply); err != nil {
-		return GitHubAppReposToken{}, errors.New("github_app: GitHub reply is not valid JSON")
+		token := partialReplyToken(body)
+		if len(token) == 0 {
+			return GitHubAppReposToken{}, errors.New("github_app: GitHub reply is not valid JSON")
+		}
+		rerr := s.revoke(ctx, token)
+		clear(token)
+		if rerr != nil {
+			return GitHubAppReposToken{}, fmt.Errorf("github_app: GitHub reply is not valid JSON; revoking its token failed: %w", rerr)
+		}
+		return GitHubAppReposToken{}, errors.New("github_app: GitHub reply is not valid JSON; its token was revoked")
 	}
 	if reply.Token == "" {
 		return GitHubAppReposToken{}, errors.New("github_app: GitHub reply has no token")
@@ -284,6 +293,33 @@ func (s *GitHubAppInstallationStrategy) MintScopedRepos(ctx context.Context, sco
 		repos = append(repos, r.FullName)
 	}
 	return GitHubAppReposToken{Token: token, ExpiresAt: expiresAt, Repositories: repos, Permissions: maps.Clone(reply.Permissions)}, nil
+}
+
+// partialReplyToken returns the top-level token of a reply that is not complete
+// JSON, so that it can be revoked, or nil when none can be read.
+func partialReplyToken(body []byte) []byte {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		if key == "token" {
+			var token string
+			if dec.Decode(&token) != nil {
+				return nil
+			}
+			return []byte(token)
+		}
+		var skipped json.RawMessage
+		if dec.Decode(&skipped) != nil {
+			return nil
+		}
+	}
+	return nil
 }
 
 func (s *GitHubAppInstallationStrategy) verifyReply(scope GitHubAppReposScope, reply accessTokenReply, maxLifetime time.Duration) (time.Time, error) {

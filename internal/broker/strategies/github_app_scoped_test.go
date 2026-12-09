@@ -141,6 +141,22 @@ func TestGitHubAppLargeReplyManyRepos(t *testing.T) {
 	assert.Empty(t, g.revokes)
 }
 
+// A reply cut off at the size limit still issued a token, which must not stay live.
+func TestGitHubAppUnreadableReplyRevokes(t *testing.T) {
+	echo := echoReply("octo", time.Hour)
+	g := &ghStub{reply: func(req map[string]any) (int, map[string]any) {
+		status, reply := echo(req)
+		reply["zzz"] = strings.Repeat("x", 9<<20)
+		return status, reply
+	}}
+	s, _ := newScopedStrategy(t, g)
+
+	_, err := s.MintScoped(context.Background(), strategies.GitHubAppScope{Repository: "octo/repo", Permissions: readWrite}, time.Hour)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), stubToken)
+	assert.Equal(t, []string{stubToken}, g.revokes)
+}
+
 func verifyAppJWT(t *testing.T, jwt string, pub *rsa.PublicKey, appID string) {
 	t.Helper()
 	parts := strings.Split(jwt, ".")
