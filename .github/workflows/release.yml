@@ -295,7 +295,7 @@ jobs:
   verify-darwin:
     needs: [build-cli, darwin-cli]
     if: ${{ vars.RELEASE_MACOS_SIGNED == 'true' }}
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 30
     environment: desktop-signing # reads the APPLE_TEAM_ID variable
     permissions:
