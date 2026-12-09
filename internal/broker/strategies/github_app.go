@@ -29,6 +29,10 @@ const DefaultGitHubAPIBase = "https://api.github.com"
 // installation token; a reply promising more is not from GitHub's contract.
 const MaxGitHubAppTokenLifetime = time.Hour
 
+// maxAccessTokenReply bounds GitHub's token reply. It describes every granted
+// repository in full, several kilobytes each, for up to 500 repositories.
+const maxAccessTokenReply = 8 << 20
+
 // expirySkew absorbs clock drift between this host and GitHub when the
 // reply's expires_at is compared against the allowed lifetime.
 const expirySkew = 2 * time.Minute
@@ -257,7 +261,16 @@ func (s *GitHubAppInstallationStrategy) MintScopedRepos(ctx context.Context, sco
 
 	var reply accessTokenReply
 	if err := json.Unmarshal(body, &reply); err != nil {
-		return GitHubAppReposToken{}, errors.New("github_app: GitHub reply is not valid JSON")
+		token := partialReplyToken(body)
+		if len(token) == 0 {
+			return GitHubAppReposToken{}, errors.New("github_app: GitHub reply is not valid JSON")
+		}
+		rerr := s.revoke(ctx, token)
+		clear(token)
+		if rerr != nil {
+			return GitHubAppReposToken{}, fmt.Errorf("github_app: GitHub reply is not valid JSON; revoking its token failed: %w", rerr)
+		}
+		return GitHubAppReposToken{}, errors.New("github_app: GitHub reply is not valid JSON; its token was revoked")
 	}
 	if reply.Token == "" {
 		return GitHubAppReposToken{}, errors.New("github_app: GitHub reply has no token")
@@ -280,6 +293,33 @@ func (s *GitHubAppInstallationStrategy) MintScopedRepos(ctx context.Context, sco
 		repos = append(repos, r.FullName)
 	}
 	return GitHubAppReposToken{Token: token, ExpiresAt: expiresAt, Repositories: repos, Permissions: maps.Clone(reply.Permissions)}, nil
+}
+
+// partialReplyToken returns the top-level token of a reply that is not complete
+// JSON, so that it can be revoked, or nil when none can be read.
+func partialReplyToken(body []byte) []byte {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		if key == "token" {
+			var token string
+			if dec.Decode(&token) != nil {
+				return nil
+			}
+			return []byte(token)
+		}
+		var skipped json.RawMessage
+		if dec.Decode(&skipped) != nil {
+			return nil
+		}
+	}
+	return nil
 }
 
 func (s *GitHubAppInstallationStrategy) verifyReply(scope GitHubAppReposScope, reply accessTokenReply, maxLifetime time.Duration) (time.Time, error) {
@@ -360,7 +400,7 @@ func (s *GitHubAppInstallationStrategy) postAccessToken(ctx context.Context, bod
 		return 0, nil, fmt.Errorf("github_app: http request: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAccessTokenReply))
 	if err != nil {
 		return 0, nil, fmt.Errorf("github_app: read response: %w", err)
 	}

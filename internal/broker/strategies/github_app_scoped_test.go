@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,6 +114,47 @@ func TestGitHubAppRequestScoped(t *testing.T) {
 	assert.Equal(t, fixedNow.Add(time.Hour), tok.ExpiresAt)
 
 	verifyAppJWT(t, strings.TrimPrefix(g.authz[0], "Bearer "), &key.PublicKey, "1234")
+}
+
+// GitHub describes every granted repository in full, several kilobytes each, so
+// the reply grows with the repository list.
+func TestGitHubAppLargeReplyManyRepos(t *testing.T) {
+	const count = 500 // the most repositories GitHub puts in one token
+	echo := echoReply("octo", time.Hour)
+	g := &ghStub{reply: func(req map[string]any) (int, map[string]any) {
+		status, reply := echo(req)
+		for _, r := range reply["repositories"].([]map[string]any) {
+			r["description"] = strings.Repeat("x", 6*1024)
+		}
+		return status, reply
+	}}
+	s, _ := newScopedStrategy(t, g)
+
+	repos := make([]string, count)
+	for i := range repos {
+		repos[i] = fmt.Sprintf("octo/repo-%d", i)
+	}
+	tok, err := s.MintScopedRepos(context.Background(), strategies.GitHubAppReposScope{Repositories: repos, Permissions: readWrite}, time.Hour)
+	require.NoError(t, err)
+	defer tok.Zero()
+	assert.Equal(t, repos, tok.Repositories)
+	assert.Empty(t, g.revokes)
+}
+
+// A reply cut off at the size limit still issued a token, which must not stay live.
+func TestGitHubAppUnreadableReplyRevokes(t *testing.T) {
+	echo := echoReply("octo", time.Hour)
+	g := &ghStub{reply: func(req map[string]any) (int, map[string]any) {
+		status, reply := echo(req)
+		reply["zzz"] = strings.Repeat("x", 9<<20)
+		return status, reply
+	}}
+	s, _ := newScopedStrategy(t, g)
+
+	_, err := s.MintScoped(context.Background(), strategies.GitHubAppScope{Repository: "octo/repo", Permissions: readWrite}, time.Hour)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), stubToken)
+	assert.Equal(t, []string{stubToken}, g.revokes)
 }
 
 func verifyAppJWT(t *testing.T, jwt string, pub *rsa.PublicKey, appID string) {
