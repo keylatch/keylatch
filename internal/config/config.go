@@ -582,6 +582,21 @@ func Load(path string) (Config, error) {
 	return LoadBytes(path, data)
 }
 
+// fileConfig is Config plus the fields earlier builds wrote and this one no
+// longer has. They are read and dropped so an upgraded install still loads;
+// every other unknown field is still rejected.
+type fileConfig struct {
+	Config
+	Telemetry *struct {
+		Enabled bool   `json:"enabled"`
+		Sink    string `json:"sink"`
+	} `json:"telemetry,omitempty"`
+	Custom *struct {
+		CustomModeConfig
+		TelemetryEnabled bool `json:"telemetry_enabled"`
+	} `json:"custom,omitempty"`
+}
+
 // LoadBytes decodes and validates config content that the caller has already
 // read from disk. Split out from Load so callers that must distinguish a
 // read/IO failure (permission denied, transient I/O — the bytes were never
@@ -602,9 +617,16 @@ func LoadBytes(path string, data []byte) (Config, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 
-	var c Config
-	if err := dec.Decode(&c); err != nil {
+	var file fileConfig
+	if err := dec.Decode(&file); err != nil {
 		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
+	}
+	c := file.Config
+	if file.Custom != nil {
+		c.Custom = &CustomModeConfig{
+			CanaryInjectionEnabled: file.Custom.CanaryInjectionEnabled,
+			ExperimentalGated:      file.Custom.ExperimentalGated,
+		}
 	}
 	if probe.Version == nil {
 		c.Version = currentVersion
