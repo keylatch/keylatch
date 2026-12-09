@@ -1366,6 +1366,12 @@
       ]
     },
     {
+      "path": "keylatch setup docker",
+      "hidden": false,
+      "test": "internal/cli:TestSetupAgents_NonInteractive",
+      "flags": []
+    },
+    {
       "path": "keylatch setup vault",
       "hidden": false,
       "test": "internal/cli:TestSetupVault_NonInteractive",

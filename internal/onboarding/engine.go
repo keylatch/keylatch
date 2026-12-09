@@ -94,21 +94,28 @@ func run(ctx context.Context, p Plan, ui Screen, fix bool) Outcome {
 func step(ctx context.Context, c Check, ui Screen, fix bool) error {
 	err := attempt(ctx, c.Test)
 	if err == nil {
-		ui.Progress(MarkOK, c.OK)
+		progress(ui, MarkOK, c.OK)
 		return nil
 	}
 	if !fix || c.Fix == nil || errors.Is(err, ErrCancelled) {
 		return err
 	}
-	ui.Progress(MarkWorking, c.OK)
+	progress(ui, MarkWorking, c.OK)
 	if ferr := attempt(ctx, func(ctx context.Context) error { return c.Fix(ctx, ui) }); ferr != nil {
 		return ferr
 	}
 	if err := attempt(ctx, c.Test); err != nil {
 		return err
 	}
-	ui.Progress(MarkOK, c.OK)
+	progress(ui, MarkOK, c.OK)
 	return nil
+}
+
+// progress shows a line unless the check has nothing to say.
+func progress(ui Screen, m Mark, line string) {
+	if line != "" {
+		ui.Progress(m, line)
+	}
 }
 
 // attempt runs f and returns nil or a *NextStepError. A stopped context ends

@@ -9,6 +9,24 @@ Your secrets stay in the vault you already use, such as 1Password or Bitwarden. 
 
 The system broker does not apply inside the container. The image runs the gateway and nothing else, the vault login comes from a secret file you mount, and the keylatch command line inside the container sets it up and issues tokens. What the gateway can do is described once, in the [docs home](../index.md).
 
+## The short way
+
+On a computer with Docker, run one command in a terminal:
+
+```bash
+keylatch setup docker
+```
+
+It asks where you keep your keys (1Password or Bitwarden), takes your vault login and your OpenRouter key at hidden prompts, starts the gateway and asks you to type `yes` to give agents a token. It prints `Finished` only after a real request has gone through the gateway; if that request fails it says `Saved, not tested yet.` and what to do next. Run it again at any time: it skips what is done and asks nothing when everything works.
+
+- The vault login goes into a Docker volume that only the gateway container reads. It is never in a command line, an environment variable or a file on your computer. The recipe it writes to `~/.config/keylatch/docker` holds no secret.
+- It picks a free address range for the gateway's network, so it does not clash with your other Docker networks.
+- The agent token lives in a separate volume, `keylatch-gateway-tokens`, as the file `t/agent`, for one hour. An agent container on the network `keylatch-gateway_agents` calls the gateway at the address the command prints, and the token must reach the agent as a file or on standard input, as in step 4.
+- Run it yourself, not through an AI agent: it refuses to start in an agent session. An agent that can run Docker commands on your computer can already read every Docker volume, so it is as powerful as an administrator; do not give an agent access to the Docker socket.
+- With 1Password the service account must be able to read a vault named `Keylatch`.
+
+The steps below do the same by hand, and apply when you want a different layout.
+
 The steps are the same on both paths:
 
 1. Choose a vault and log in from a secret file.

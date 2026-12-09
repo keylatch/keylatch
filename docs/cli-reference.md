@@ -1792,6 +1792,7 @@ keylatch setup vault bitwarden
 keylatch setup agent claude-code
 keylatch setup broker
 keylatch setup ci --provider github-actions
+keylatch setup docker
 ```
 
 #### `keylatch setup agent`
@@ -1920,6 +1921,28 @@ Examples:
 ```
 keylatch setup ci --write
 keylatch setup ci --provider github-actions --audience keylatch
+```
+
+#### `keylatch setup docker`
+
+Run Keylatch in Docker and check that it works.
+
+```
+keylatch setup docker
+```
+
+```text
+Run the gateway in Docker. It asks where you keep your keys, takes your vault
+login and your OpenRouter key at hidden prompts, starts the gateway, and sends
+one real request through it. The vault login goes into a Docker volume that
+only the gateway container can read; nothing secret goes in a command line or
+a file on this computer. Run it again at any time: it skips what is done.
+```
+
+Examples:
+
+```
+keylatch setup docker
 ```
 
 #### `keylatch setup vault`

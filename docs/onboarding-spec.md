@@ -138,8 +138,18 @@ A build without the list, such as a development build, does not suggest the desk
 | connect_replace | This provider is already connected. Replacing its key needs you in a terminal. | keylatch connection add &lt;provider&gt; |
 | connect_retry | The key was saved, but the provider could not be reached to check it. Check it again in a moment. | keylatch doctor |
 | connect_verify_failed | Keylatch could not add this connection or could not verify it with the provider, so nothing was saved. | keylatch connection add |
+| docker_image | Keylatch could not be downloaded. Check your internet connection. | keylatch setup docker |
+| docker_key_rejected | The service did not accept the key, or could not be reached. Run this again and check the key. | keylatch setup docker |
+| docker_missing | Docker is not installed. Install Docker, then run this again. | keylatch setup docker |
+| docker_network | Docker has no free address range left for Keylatch. Remove a Docker network you no longer use. | keylatch setup docker |
+| docker_no_token | No pass for your agents was created. | keylatch setup docker |
+| docker_old | Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again. | keylatch setup docker |
+| docker_start | Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker. | keylatch setup docker |
+| docker_stopped | Docker is not running, or you may not use it. Start Docker, then run this again. | keylatch setup docker |
 | docker_token_missing | No gateway token was issued for the agents in other containers. | docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; |
+| docker_try_failed | The test request did not work. | keylatch setup docker |
 | docker_unhealthy | The gateway in the container is not healthy. | docker compose logs keylatch |
+| docker_vault_login | Your vault did not accept the login. Run this again and check what you paste. | keylatch setup docker |
 | gateway_not_running | The gateway is not running. | keylatch gateway up |
 | input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
 | key_required | Paste the provider's key to connect it. | keylatch connection add &lt;provider&gt; |
@@ -148,6 +158,7 @@ A build without the list, such as a development build, does not suggest the desk
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
 | request_invalid | The app sent a request that could not be read. Restart the app and try again. | keylatch doctor |
 | setup_flag | A setup option is not valid here. | keylatch setup |
+| terminal_required | This command asks you questions, so run it yourself in a terminal. | keylatch setup docker |
 | try_busy | A test request is already running. Wait for it to finish. | keylatch doctor |
 | try_failed | The test request failed. | keylatch doctor |
 | try_not_runnable | This provider has no generic test request. Run the provider's own tool with the run command instead. | keylatch run &lt;connection&gt; -- &lt;provider command&gt; |

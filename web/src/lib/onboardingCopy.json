@@ -353,14 +353,64 @@
       "next": "keylatch connection add"
     },
     {
+      "code": "docker_image",
+      "message": "Keylatch could not be downloaded. Check your internet connection.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_key_rejected",
+      "message": "The service did not accept the key, or could not be reached. Run this again and check the key.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_missing",
+      "message": "Docker is not installed. Install Docker, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_network",
+      "message": "Docker has no free address range left for Keylatch. Remove a Docker network you no longer use.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_no_token",
+      "message": "No pass for your agents was created.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_old",
+      "message": "Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_start",
+      "message": "Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_stopped",
+      "message": "Docker is not running, or you may not use it. Start Docker, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "docker_token_missing",
       "message": "No gateway token was issued for the agents in other containers.",
       "next": "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>"
     },
     {
+      "code": "docker_try_failed",
+      "message": "The test request did not work.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "docker_unhealthy",
       "message": "The gateway in the container is not healthy.",
       "next": "docker compose logs keylatch"
+    },
+    {
+      "code": "docker_vault_login",
+      "message": "Your vault did not accept the login. Run this again and check what you paste.",
+      "next": "keylatch setup docker"
     },
     {
       "code": "gateway_not_running",
@@ -401,6 +451,11 @@
       "code": "setup_flag",
       "message": "A setup option is not valid here.",
       "next": "keylatch setup"
+    },
+    {
+      "code": "terminal_required",
+      "message": "This command asks you questions, so run it yourself in a terminal.",
+      "next": "keylatch setup docker"
     },
     {
       "code": "try_busy",

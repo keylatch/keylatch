@@ -107,6 +107,17 @@ var (
 	ErrConnectRetry        = newError("connect_retry", "The key was saved, but the provider could not be reached to check it. Check it again in a moment.", "keylatch doctor")
 	ErrAdminRequired       = newError("admin_required", "This change needs an admin session. Run setup yourself in a terminal instead.", "keylatch setup")
 	ErrCancelled           = newError("cancelled", "Setup was stopped before it finished.", "keylatch setup")
+	ErrDockerMissing       = newError("docker_missing", "Docker is not installed. Install Docker, then run this again.", "keylatch setup docker")
+	ErrDockerStopped       = newError("docker_stopped", "Docker is not running, or you may not use it. Start Docker, then run this again.", "keylatch setup docker")
+	ErrDockerOld           = newError("docker_old", "Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again.", "keylatch setup docker")
+	ErrDockerImage         = newError("docker_image", "Keylatch could not be downloaded. Check your internet connection.", "keylatch setup docker")
+	ErrDockerNetwork       = newError("docker_network", "Docker has no free address range left for Keylatch. Remove a Docker network you no longer use.", "keylatch setup docker")
+	ErrDockerVaultLogin    = newError("docker_vault_login", "Your vault did not accept the login. Run this again and check what you paste.", "keylatch setup docker")
+	ErrDockerKeyRejected   = newError("docker_key_rejected", "The service did not accept the key, or could not be reached. Run this again and check the key.", "keylatch setup docker")
+	ErrDockerStart         = newError("docker_start", "Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker.", "keylatch setup docker")
+	ErrDockerNoToken       = newError("docker_no_token", "No pass for your agents was created.", "keylatch setup docker")
+	ErrDockerTryFailed     = newError("docker_try_failed", "The test request did not work.", "keylatch setup docker")
+	ErrTerminalRequired    = newError("terminal_required", "This command asks you questions, so run it yourself in a terminal.", "keylatch setup docker")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -118,7 +129,9 @@ func Catalogue() []*NextStepError {
 		ErrBrokerUnavailable, ErrBrokerInstallFailed, ErrBrokerAdoptFailed,
 		ErrNoAgents, ErrAgentSetupFailed,
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
-		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired, ErrCancelled,
+		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
+		ErrDockerMissing, ErrDockerStopped, ErrDockerOld, ErrDockerImage, ErrDockerNetwork, ErrDockerVaultLogin,
+		ErrDockerKeyRejected, ErrDockerStart, ErrDockerNoToken, ErrDockerTryFailed, ErrTerminalRequired, ErrCancelled,
 		ErrKeyRequired, ErrRequestInvalid,
 		ErrAdminRequired, ErrTryPolicy, ErrTryNotRunnable, ErrBrokerBusy, ErrBrokerCooldown, ErrTryBusy,
 		ErrVaultAlreadySet, ErrConnectReplace, ErrConnectRetry,

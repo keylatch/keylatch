@@ -218,3 +218,17 @@ func TestWrappedCatalogueErrorKeepsItsNextStep(t *testing.T) {
 		t.Fatalf("next = %q", next)
 	}
 }
+
+func TestACheckWithNoSuccessLineShowsNothing(t *testing.T) {
+	var log []string
+	quiet := check("q", &log, true, true)
+	quiet.OK = ""
+	ui := &fakeUI{}
+	out := Run(context.Background(), Plan{Checks: []Check{quiet}, Prove: []Check{check("p", &log, false, false)}}, ui)
+	if out.State != StateFinished {
+		t.Fatalf("outcome = %+v", out)
+	}
+	if got := strings.Join(ui.lines, ","); got != "ok p ready" {
+		t.Fatalf("lines = %s", got)
+	}
+}
