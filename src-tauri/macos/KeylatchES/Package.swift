@@ -13,7 +13,12 @@ var targets: [Target] = [
 
 #if os(macOS)
 products.append(.executable(name: "KeylatchES", targets: ["KeylatchES"]))
-targets.append(.executableTarget(name: "KeylatchES", dependencies: ["KeylatchLineage"]))
+// The EndpointSecurity module no longer autolinks its library on current SDKs.
+targets.append(.executableTarget(
+    name: "KeylatchES",
+    dependencies: ["KeylatchLineage"],
+    linkerSettings: [.linkedLibrary("EndpointSecurity")]
+))
 #endif
 
 let package = Package(
