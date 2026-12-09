@@ -159,6 +159,31 @@ func CheckGitHubApp(p *config.GitHubAppMintPolicy, caller CallerKind, req Reques
 	return checkScope(p, req)
 }
 
+// CheckGitHubAppApproved decides a mint for a token whose signed claim names
+// the repositories a person approved for it.
+//
+// The request must name one of them, whoever asks. A person's token with
+// exactly one approved repository (the caller kind "human") may then mint for
+// that repository although the default caller rule admits only service and
+// host: the person's approval of that one repository is the grant. This
+// relaxes the default only. A policy that lists its callers is followed as
+// written, a token approved for several repositories gets no exception, and
+// an agent never mints. The deny list, the owner and repository allow lists,
+// the permission ceiling and the lifetime limit apply as for any caller, and
+// a nil policy denies.
+func CheckGitHubAppApproved(p *config.GitHubAppMintPolicy, caller CallerKind, req Request, approved []string) error {
+	if !containsFold(approved, req.Repository) {
+		return fmt.Errorf("%w: %q is not a repository this token was approved for", ErrDenied, req.Repository)
+	}
+	if caller != CallerHuman || len(approved) != 1 || p == nil || len(p.Callers) > 0 {
+		return CheckGitHubApp(p, caller, req)
+	}
+	if err := Validate(p); err != nil {
+		return err
+	}
+	return checkScope(p, req)
+}
+
 // CheckGitHubAppPlaceholder decides whether a caller may run a command whose
 // GitHub credential is a placeholder backed by a token minted for req. Unlike
 // CheckGitHubApp it admits agent sessions when the policy lists them in

@@ -27,6 +27,8 @@ import (
 const MintGitHubPath = "/mint/github"
 
 // MintGitHubCapability is the session-token capability the endpoint requires.
+// A token limited to repositories carries token.MintRepositoryCapability
+// instead, and only those repositories can be minted for.
 const MintGitHubCapability = "github.mint"
 
 // ProxyGitHubCapability lets a gateway session token stand in for the static
@@ -91,7 +93,7 @@ func (s *Server) mintGitHubHandler(w http.ResponseWriter, r *http.Request) {
 		s.logAudit(ctx, audit.ActionMint, audit.OutcomeDenied, map[string]any{"error": "token_invalid"})
 		return
 	}
-	if !token.HasCapability(t, MintGitHubCapability) {
+	if !token.HasCapability(t, MintGitHubCapability) && !token.HasCapability(t, token.MintRepositoryCapability) {
 		writeError(w, http.StatusForbidden, "capability_mismatch", "token does not have required capability")
 		s.logAudit(ctx, audit.ActionMint, audit.OutcomeDenied, map[string]any{"error": "capability_mismatch"})
 		return
@@ -110,7 +112,16 @@ func (s *Server) mintGitHubHandler(w http.ResponseWriter, r *http.Request) {
 		s.logMint(ctx, opts, caller, mreq, time.Time{}, audit.OutcomeDenied, "agent_caller")
 		return
 	}
-	if err := mint.CheckGitHubApp(opts.Policy, caller, mreq); err != nil {
+	check := func() error { return mint.CheckGitHubApp(opts.Policy, caller, mreq) }
+	if len(t.Repositories) > 0 {
+		if !slices.ContainsFunc(t.Repositories, func(r string) bool { return strings.EqualFold(r, req.Repository) }) {
+			writeError(w, http.StatusForbidden, "mint_denied", "mint denied: the token was not approved for this repository")
+			s.logMint(ctx, opts, caller, mreq, time.Time{}, audit.OutcomeDenied, "repository_not_approved")
+			return
+		}
+		check = func() error { return mint.CheckGitHubAppApproved(opts.Policy, caller, mreq, t.Repositories) }
+	}
+	if err := check(); err != nil {
 		writeError(w, http.StatusForbidden, "mint_denied", "mint denied by policy")
 		s.logMint(ctx, opts, caller, mreq, time.Time{}, audit.OutcomeDenied, "policy_denied")
 		return

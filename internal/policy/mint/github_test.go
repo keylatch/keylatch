@@ -174,3 +174,62 @@ func TestCheckGitHubAppPlaceholderAdmitsListedCallersOnly(t *testing.T) {
 	p.PlaceholderCallers = []string{"robot"}
 	assert.ErrorIs(t, mint.CheckGitHubAppPlaceholder(p, mint.CallerAgent, req), mint.ErrInvalidPolicy)
 }
+
+func TestApprovedHumanMintsForItsOneRepositoryUnderTheDefaultCallers(t *testing.T) {
+	p := basePolicy() // no callers list: the default admits service and host only
+	one := []string{"keylatch/keylatch"}
+
+	require.Error(t, mint.CheckGitHubApp(p, mint.CallerHuman, req("keylatch/keylatch", contentsWrite)), "without the approval a human is refused")
+	require.NoError(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, req("keylatch/keylatch", contentsWrite), one))
+}
+
+func TestApprovedHumanGetsNothingBeyondTheCallerRule(t *testing.T) {
+	one := []string{"keylatch/keylatch"}
+	r := func(repo string) mint.Request { return req(repo, contentsWrite) }
+
+	// Another repository, though the policy allows it.
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, r("abugodev/site"), one), mint.ErrDenied)
+	// A repository the policy does not list.
+	p := basePolicy()
+	p.AllowRepos = []string{"abugodev/site"}
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r("keylatch/keylatch"), []string{"keylatch/keylatch"}), mint.ErrDenied)
+	// The deny list wins.
+	p = basePolicy()
+	p.DenyOwners = []string{"keylatch"}
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r("keylatch/keylatch"), one), mint.ErrDenied)
+	// The permission ceiling applies.
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, req("keylatch/keylatch", map[string]string{"administration": "write"}), one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, req("keylatch/keylatch", map[string]string{"contents": "admin"}), one), mint.ErrDenied)
+	// No policy denies.
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(nil, mint.CallerHuman, r("keylatch/keylatch"), one), mint.ErrDenied)
+	// A policy that cannot be honoured stays invalid.
+	bad := basePolicy()
+	bad.MaxTTL = 7200
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(bad, mint.CallerHuman, r("keylatch/keylatch"), one), mint.ErrInvalidPolicy)
+}
+
+func TestApprovedExceptionIsOnlyForOneRepositoryAndAHuman(t *testing.T) {
+	r := req("keylatch/keylatch", contentsWrite)
+	two := []string{"keylatch/keylatch", "abugodev/site"}
+	one := []string{"keylatch/keylatch"}
+
+	// Several approved repositories: the ordinary caller rule applies.
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, r, two), mint.ErrDenied)
+	assert.NoError(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerService, r, two))
+	// An agent never mints, approved or not.
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerAgent, r, one), mint.ErrDenied)
+	// An unknown or empty kind is not a human.
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerKind(""), r, one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerKind("machine"), r, one), mint.ErrDenied)
+	// A policy that lists its callers is followed as written: no human exception, and host is not added.
+	p := basePolicy()
+	p.Callers = []string{"service"}
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r, one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHost, r, one), mint.ErrDenied)
+	p.Callers = []string{"service", "human"}
+	assert.NoError(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r, one))
+	// A request outside the approved list is refused for every kind.
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerService, req("abugodev/site", contentsWrite), one), mint.ErrDenied)
+	// Names compare without case, as GitHub does.
+	assert.NoError(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, req("Keylatch/Keylatch", contentsWrite), []string{"keylatch/keylatch"}))
+}
