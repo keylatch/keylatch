@@ -5,6 +5,7 @@ package presence
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,5 +87,33 @@ func TestPlatformMethodNeedsBinaryAndPolicy(t *testing.T) {
 	pkcheckPaths, polkitPolicies = []string{dir}, []string{policy}
 	if m := platformMethod(); m != nil {
 		t.Fatal("a directory counted as the pkcheck binary")
+	}
+}
+
+// polkitd refuses details from a caller that is neither root nor the action's
+// owner, whatever the user answers, so passing any would deny every approval.
+func TestPolkitConfirmPassesNoDetails(t *testing.T) {
+	args := filepath.Join(t.TempDir(), "args")
+	p := &polkit{
+		pkcheck: fakePkcheck(t, `printf '%s\n' "$@" > '`+args+`'`),
+		pid:     42,
+		start:   func(int) (string, error) { return "7", nil },
+	}
+	if err := p.Confirm(context.Background(), "gateway.apply", "summary"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("--action-id\n%s\n--process\n42,7,%d\n--allow-user-interaction\n", polkitAction, os.Getuid())
+	if string(got) != want {
+		t.Fatalf("pkcheck arguments = %q, want %q", got, want)
+	}
+}
+
+func TestPolkitPromptDoesNotShowTheSummary(t *testing.T) {
+	if ShowsSummary(&polkit{}) {
+		t.Fatal("polkit counts as a prompt that shows what it approves")
 	}
 }

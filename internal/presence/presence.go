@@ -83,6 +83,14 @@ type Method interface {
 	Confirm(ctx context.Context, action Action, summary string) error
 }
 
+// ShowsSummary reports whether m's prompt shows what is being approved. A
+// prompt that does not is no approval on its own: the summary has to be shown
+// somewhere else first.
+func ShowsSummary(m Method) bool {
+	h, ok := m.(interface{ HidesSummary() bool })
+	return !ok || !h.HidesSummary()
+}
+
 // Requirer holds the collaborators of Require so tests can replace them.
 type Requirer struct {
 	// Terminal reports that stdin and stderr are terminals.

@@ -45,8 +45,8 @@ var (
 	ErrAuditUnavailable = errors.New("the audit log cannot be written, so no token was issued")
 	// ErrStillRunning is returned by Stop when the gateway ignores the request to exit.
 	ErrStillRunning = errors.New("the gateway did not exit when asked to stop")
-	// ErrPresenceUnavailable means no platform prompt exists to approve a token.
-	ErrPresenceUnavailable = errors.New("this system has no platform approval prompt; issue the token with `keylatch gateway token create` in a terminal")
+	// ErrPresenceUnavailable means no platform prompt exists that shows what it approves.
+	ErrPresenceUnavailable = errors.New("this system has no approval prompt that shows what it approves; issue the token with `keylatch gateway token create` in a terminal")
 
 	actorRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
@@ -106,9 +106,10 @@ func New(opts Options) *Service {
 }
 
 // platformApprover accepts only the platform prompt as approval, since a window has no terminal to type into.
+// The prompt must show the summary, or a request could be approved as if it were another.
 func platformApprover(platform presence.Method, ancestry func() []llmcontext.Process) func(context.Context, presence.Action, string) error {
 	return func(ctx context.Context, action presence.Action, summary string) error {
-		if platform == nil {
+		if platform == nil || !presence.ShowsSummary(platform) {
 			return ErrPresenceUnavailable
 		}
 		wrapped := &unavailableIsRefusal{Method: platform}
