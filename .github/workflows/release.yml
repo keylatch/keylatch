@@ -81,6 +81,12 @@ jobs:
       # presence build, which answers presence without a person.
       - name: release daemons have no test presence code
         run: go test -count=1 -run '^TestReleaseDaemonHasNoTestPresence$' ./internal/release
+      # The contained tests run real sandboxes; Ubuntu runners restrict
+      # unprivileged user namespaces with AppArmor by default.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install bubblewrap
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Run tests with coverage
         env:
           KEYLATCH_BACKEND: file
