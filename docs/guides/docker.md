@@ -209,10 +209,10 @@ A token lives at most one hour. Limit it with `--max-uses`, list the active ones
 
 ## 5. Try it
 
-From a container on the same network, call the gateway with the token. The gateway accepts a request only when its `Host` header is a loopback address or the provider's own host, and a caller on a container network reaches the gateway by its address, so name the provider host:
+From a container on the same network, call the gateway with the token. The gateway accepts the `Host` header of its own address and port, which is what an SDK sends when its base URL is that address:
 
 ```bash
-read -rs -p 'Gateway token: ' t && printf 'header = "Authorization: Bearer %s"\nheader = "Host: openrouter.ai"\n' "$t" |
+read -rs -p 'Gateway token: ' t && printf 'header = "Authorization: Bearer %s"\n' "$t" |
   docker run --rm -i --network keylatch-agents curlimages/curl:8.11.1 -sS --config - \
     http://172.30.0.2:7878/sdk/openrouter/api/v1/models; unset t
 ```
@@ -264,7 +264,7 @@ Every problem below names the next command to run.
 | A connection you added is not served | The gateway reads its connections at start | `docker compose restart keylatch` |
 | `401` from the gateway | No token, or it expired or was revoked | `docker compose exec keylatch /keylatch gateway token list`, then issue a new one (step 4) |
 | `403` from the gateway | The caller is outside `172.30.0.0/24` | `docker network inspect keylatch_agents`, and attach the caller to that network |
-| `400 substitution_blocked` | The `Host` header is not the provider's host | Add `-H "Host: openrouter.ai"` to the request (step 5) |
+| `400 substitution_blocked` | The `Host` header is not the gateway's own `ip:port` (a name, another address or another port) | Call the gateway by `http://172.30.0.2:7878` |
 | A call is refused for a missing capability | The token was not issued for that call | `docker compose exec -it keylatch /keylatch gateway token create my-agent --allow <capability>` |
 | The log refuses the listen address | It is a wildcard or a host name | Set `KEYLATCH_GATEWAY_LISTEN` to the container's own `ip:port`, then `docker compose up -d --wait` |
 | The state volume cannot be opened | The age identity changed | Restore the original `secrets/keylatch_age_identity`, then `docker compose up -d --wait` |
