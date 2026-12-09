@@ -25,7 +25,7 @@ programs=(/usr/bin/keylatch /usr/bin/keylatchd)
 deb_list="$(dpkg-deb -c "$deb")"
 rpm_list="$(rpm -qp --qf '[%{FILEMODES:perms} %{FILENAMES}\n]' "$rpm")"
 
-deb_mode() { awk -v p=".$1" '$6 == p { print $1 }' <<<"$deb_list"; }
+deb_mode() { awk -v p="$1" '{ n = $6; sub(/^\./, "", n); if (n !~ /^\//) n = "/" n; if (n == p) print $1 }' <<<"$deb_list"; }
 rpm_mode() { awk -v p="$1" '$2 == p { print $1 }' <<<"$rpm_list"; }
 
 check_file() { # <path> <mode>
