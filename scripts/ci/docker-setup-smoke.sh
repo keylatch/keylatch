@@ -15,7 +15,7 @@
 #   SMOKE_PROJECT    name for every Docker resource it creates (default
 #                    keylatch-smoke-setup); only resources with this prefix are removed
 #   KEEP_SMOKE=1     leave everything for debugging
-#   KEYLATCH_DOCKER_PROBE_IMAGE  image that sends the test request (default: curl)
+#   SMOKE_PROBE_IMAGE  image that sends the test request (default: curl)
 #   SMOKE_ONBOARDING_BUDGET  seconds the first run may take, with every image
 #                   already downloaded; unset for no limit
 #
@@ -41,7 +41,7 @@ docker image inspect "$KEYLATCH_IMAGE" >/dev/null 2>&1 ||
 SMOKE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/keylatch-setup-smoke.XXXXXX")"
 CONFIG_DIR="$SMOKE_DIR/config"
 COMPOSE=(docker compose --project-name "$PROJECT" --project-directory "$CONFIG_DIR/docker"
-  --file "$CONFIG_DIR/docker/compose.yaml" --file "$CONFIG_DIR/docker/compose.override.yaml")
+  --file "$CONFIG_DIR/docker/compose.yaml" --file "$SMOKE_DIR/extra.yaml")
 
 WATCHER=""
 cleanup() {
@@ -77,7 +77,7 @@ mkdir -p "$SMOKE_DIR/public" "$SMOKE_DIR/stub" "$SMOKE_DIR/bin" "$SMOKE_DIR/fake
 (cd "$REPO_ROOT" &&
   CGO_ENABLED=0 go build -trimpath -o "$SMOKE_DIR/bin/bw" ./tests/fakes/bw &&
   CGO_ENABLED=0 go build -trimpath -o "$SMOKE_DIR/stub/stub" ./tests/fakes/openrouter &&
-  go build -trimpath -o "$SMOKE_DIR/bin/keylatch" ./cmd/keylatch)
+  go build -trimpath -tags dockersmoke -o "$SMOKE_DIR/bin/keylatch" ./cmd/keylatch)
 
 cat >"$SMOKE_DIR/public/seed.json" <<EOF
 {"client_id":"$CANARY_CLIENT_ID","client_secret":"$CANARY_CLIENT_SECRET","password":"$CANARY_PASSWORD","items":[]}
@@ -102,9 +102,10 @@ docker run --detach --name "$PROJECT-stub" --network "$PROJECT-upstream" --ip 19
   --user 0:0 --entrypoint /stub/stub --env STUB_KEY="$CANARY_API_KEY" --env STUB_TLS=/stub/tls \
   --volume "$SMOKE_DIR/stub:/stub:ro,z" "$KEYLATCH_IMAGE" >/dev/null
 
-# The person's own override: the fake bw replaces the real one and the provider's
-# name points at the stand-in. The command leaves this file alone.
-cat >"$CONFIG_DIR/docker/compose.override.yaml" <<EOF
+# Another compose file, given to the test binary only (it is built with the
+# dockersmoke tag; a release has no way to take one): the fake bw replaces the
+# real one and the provider's name points at the stand-in.
+cat >"$SMOKE_DIR/extra.yaml" <<EOF
 services:
   keylatch:
     restart: "no"
@@ -175,13 +176,13 @@ WATCHER=$!
 
 run_setup() {
   local answers=$1
-  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${XDG_RUNTIME_DIR:+XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"} \
-    TERM=xterm KEYLATCH_CONFIG_DIR="$CONFIG_DIR" KEYLATCH_DOCKER_PROJECT="$PROJECT" \
-    KEYLATCH_DOCKER_IMAGE="$KEYLATCH_IMAGE" ${KEYLATCH_DOCKER_PROBE_IMAGE:+KEYLATCH_DOCKER_PROBE_IMAGE="$KEYLATCH_DOCKER_PROBE_IMAGE"} \
+  env TERM=xterm KEYLATCH_CONFIG_DIR="$CONFIG_DIR" KEYLATCH_SMOKE_PROJECT="$PROJECT" \
+    KEYLATCH_SMOKE_IMAGE="$KEYLATCH_IMAGE" KEYLATCH_SMOKE_COMPOSE="$SMOKE_DIR/extra.yaml" \
+    ${SMOKE_PROBE_IMAGE:+KEYLATCH_SMOKE_PROBE_IMAGE="$SMOKE_PROBE_IMAGE"} \
     python3 -I "$SMOKE_DIR/drive.py" "$answers" "$SMOKE_DIR/bin/keylatch" setup docker
 }
 
-PROBE_IMAGE="${KEYLATCH_DOCKER_PROBE_IMAGE:-docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69}"
+PROBE_IMAGE="${SMOKE_PROBE_IMAGE:-docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69}"
 docker image inspect "$PROBE_IMAGE" >/dev/null 2>&1 || docker pull -q "$PROBE_IMAGE" >/dev/null
 
 log "first run"

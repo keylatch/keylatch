@@ -19,11 +19,13 @@ keylatch setup docker
 
 It asks where you keep your keys (1Password or Bitwarden), takes your vault login and your OpenRouter key at hidden prompts, starts the gateway and asks you to type `yes` to give agents a token. It prints `Finished` only after a real request has gone through the gateway; if that request fails it says `Saved, not tested yet.` and what to do next. Run it again at any time: it skips what is done and asks nothing when everything works.
 
-- The vault login goes into a Docker volume that only the gateway container reads. It is never in a command line, an environment variable or a file on your computer. The recipe it writes to `~/.config/keylatch/docker` holds no secret.
-- It picks a free address range for the gateway's network, so it does not clash with your other Docker networks.
+- Before it asks for anything secret it shows the image and, when Docker is not the default local one, the Docker it will use. It refuses a Docker on another computer (`tcp://` or `ssh://`), because the vault login would travel there. It also refuses to run when a compose override file sits in its folder, `~/.config/keylatch/docker`, which holds the recipe and no secret.
+- The image is named by its release tag. A tag is not pinned and can change; the screen says so. A release built with its image digest pins the image by that digest instead.
+- The vault login goes into a Docker volume that is mounted read-only in the gateway container and in no other container of the setup. It is never in a command line, an environment variable or a file on your computer. Anyone who can use the Docker socket can still read every Docker volume.
+- It picks a free address range for the gateway's network, so it does not clash with your other Docker networks, and it runs only once at a time.
 - The agent token lives in a separate volume, `keylatch-gateway-tokens`, as the file `t/agent`, for one hour. An agent container on the network `keylatch-gateway_agents` calls the gateway at the address the command prints, and the token must reach the agent as a file or on standard input, as in step 4.
-- Run it yourself, not through an AI agent: it refuses to start in an agent session. An agent that can run Docker commands on your computer can already read every Docker volume, so it is as powerful as an administrator; do not give an agent access to the Docker socket.
-- With 1Password the service account must be able to read a vault named `Keylatch`.
+- Run it yourself, in a terminal. It declines to start when it detects an AI agent session, from the environment and the process ancestry. That is a safeguard against a mistake, not a barrier: an agent that can run Docker commands can read every volume, start containers and type `yes` into the container's prompt itself, so it is as powerful as an administrator. The `yes` you type is your decision, not a lock an agent with Docker access cannot pick. Do not give an agent access to the Docker socket.
+- With 1Password the service account must be able to read a vault named `Keylatch`. The `op` image that adds the 1Password command line is pulled by its tag, not pinned.
 
 The steps below do the same by hand, and apply when you want a different layout.
 

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -27,11 +26,6 @@ var dockerRunner dockersetup.Runner = dockersetup.Exec{}
 // setupDockerTerminal reports whether the person is at a terminal. Tests replace it.
 var setupDockerTerminal = stdinIsTTY
 
-var (
-	dockerProjectRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	dockerImageRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
-)
-
 func newSetupDockerCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "docker",
@@ -48,31 +42,21 @@ a file on this computer. Run it again at any time: it skips what is done.`,
 }
 
 func dockerStack() (*dockersetup.Stack, error) {
-	project := "keylatch-gateway"
-	if v := os.Getenv("KEYLATCH_DOCKER_PROJECT"); v != "" {
-		project = v
+	st := &dockersetup.Stack{
+		Dir:        filepath.Join(paths.ConfigDir(llmcontext.DefaultLookup), "docker"),
+		Project:    "keylatch-gateway",
+		Image:      dockersetup.ImageRef(version.Version, version.ImageDigest),
+		Docker:     dockerRunner,
+		DockerHost: os.Getenv("DOCKER_HOST"),
 	}
-	image := "ghcr.io/keylatch/keylatch:" + strings.TrimPrefix(version.Version, "v")
-	if v := os.Getenv("KEYLATCH_DOCKER_IMAGE"); v != "" {
-		image = v
-	}
-	probe := os.Getenv("KEYLATCH_DOCKER_PROBE_IMAGE")
-	if !dockerProjectRE.MatchString(project) || !dockerImageRE.MatchString(image) || (probe != "" && !dockerImageRE.MatchString(probe)) {
-		return nil, onboarding.ErrSetupFlag.With(errors.New("a KEYLATCH_DOCKER_ variable is not valid"))
-	}
-	return &dockersetup.Stack{
-		Dir:     filepath.Join(paths.ConfigDir(llmcontext.DefaultLookup), "docker"),
-		Project: project,
-		Image:   image,
-		Docker:  dockerRunner,
-
-		ProbeImage: probe,
-	}, nil
+	return st, adjustDockerStack(st)
 }
 
 func runSetupDocker(c *cobra.Command, _ []string) error {
-	// An agent is refused before anything starts: inside the container the
-	// check could not see the agent on this computer.
+	// An agent session is refused before anything starts: inside the
+	// container the check cannot see the agent on this computer. This is a
+	// check on this computer's environment and process ancestry, not a
+	// barrier: an agent that can run Docker commands does not need this command.
 	if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
 		return withExitCode(exitcode.SecurityBlock, onboarding.ErrAgentSession.With(errors.New(setupSecurityBlockMessage(llmcontext.DefaultLookup))))
 	}
@@ -87,6 +71,11 @@ func runSetupDocker(c *cobra.Command, _ []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	release, err := st.Begin(ctx)
+	if err != nil {
+		return withExitCode(exitcode.OperationFailed, err)
+	}
+	defer release()
 	out := c.OutOrStdout()
 	fmt.Fprintln(out, "\nKeylatch will run in Docker. Your AI agents can use your keys but never see them.")
 	fmt.Fprintln(out)
@@ -115,6 +104,7 @@ func dockerPlan(st *dockersetup.Stack, out io.Writer) onboarding.Plan {
 		Path: onboarding.PathDocker,
 		Checks: []onboarding.Check{
 			{ID: "docker", OK: "Docker is running", Test: st.Preflight},
+			{ID: "target", Test: func(ctx context.Context) error { return showTarget(ctx, st, out) }},
 			{ID: "image", OK: "Keylatch is downloaded", Test: st.Downloaded,
 				Fix: func(ctx context.Context, _ onboarding.Asker) error { return st.Download(ctx) }},
 			{ID: "login", Test: func(ctx context.Context) error { _, err := st.Vault(ctx); return err },
@@ -250,4 +240,29 @@ func readTerminalLine(r io.Reader) (string, error) {
 		}
 		line = append(line, b[0])
 	}
+}
+
+// showTarget says which image will get the vault login and which Docker will
+// run it, before anything secret is asked for. It refuses a Docker on another
+// computer and a recipe folder it cannot trust.
+func showTarget(ctx context.Context, st *dockersetup.Stack, out io.Writer) error {
+	host, err := st.Target(ctx)
+	if err != nil {
+		return err
+	}
+	if err := st.CheckFolder(); err != nil {
+		return err
+	}
+	pin := "a tag, which is not pinned and can change"
+	if st.Pinned() {
+		pin = "pinned by its digest"
+	}
+	fmt.Fprintf(out, "  Image: %s (%s)\n", st.Image, pin)
+	if host != "" {
+		fmt.Fprintf(out, "  Docker at: %s\n", host)
+	}
+	if v := os.Getenv("KEYLATCH_CONFIG_DIR"); v != "" {
+		fmt.Fprintf(out, "  Recipe folder: %s\n", st.Dir)
+	}
+	return nil
 }

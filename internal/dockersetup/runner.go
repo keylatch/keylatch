@@ -45,6 +45,7 @@ type Exec struct{}
 // Output implements Runner.
 func (Exec) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Env = filterEnv(os.Environ())
 	cmd.Stdin = stdin
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -57,6 +58,7 @@ func (Exec) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte
 // Terminal implements Runner.
 func (Exec) Terminal(ctx context.Context, args ...string) error {
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Env = filterEnv(os.Environ())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return &ExitError{Err: err}
@@ -65,3 +67,24 @@ func (Exec) Terminal(ctx context.Context, args ...string) error {
 }
 
 func notInstalled(err error) bool { return errors.Is(err, exec.ErrNotFound) }
+
+// passedEnv is all docker gets from this process's environment. Anything else,
+// such as COMPOSE_* or a KEYLATCH_* value, could change what the recipe says.
+var passedEnv = map[string]bool{
+	"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "TERM": true, "LANG": true, "LC_ALL": true,
+	"TMPDIR": true, "XDG_RUNTIME_DIR": true, "XDG_CONFIG_HOME": true,
+	"DOCKER_HOST": true, "DOCKER_CONTEXT": true, "DOCKER_CONFIG": true, "DOCKER_CERT_PATH": true, "DOCKER_TLS_VERIFY": true,
+	"SYSTEMROOT": true, "USERPROFILE": true, "APPDATA": true, "LOCALAPPDATA": true, "PROGRAMDATA": true,
+	"PATHEXT": true, "COMSPEC": true, "TEMP": true, "TMP": true,
+}
+
+func filterEnv(environ []string) []string {
+	var out []string
+	for _, kv := range environ {
+		k, _, _ := strings.Cut(kv, "=")
+		if passedEnv[strings.ToUpper(k)] {
+			out = append(out, kv)
+		}
+	}
+	return out
+}

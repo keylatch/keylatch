@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func main() {
@@ -29,5 +30,6 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[],"stub":"received-the-expected-key"}`))
 	})
-	log.Fatal(http.ListenAndServeTLS(":443", filepath.Join(dir, "leaf.pem"), filepath.Join(dir, "leaf.key"), mux))
+	srv := &http.Server{Addr: ":443", Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	log.Fatal(srv.ListenAndServeTLS(filepath.Join(dir, "leaf.pem"), filepath.Join(dir, "leaf.key")))
 }

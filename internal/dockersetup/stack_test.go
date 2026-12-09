@@ -417,7 +417,7 @@ func TestTryPutsTheTokenOnStandardInputOnly(t *testing.T) {
 	if url := run.args[len(run.args)-1]; url != "http://172.30.5.2:7878/sdk/openrouter/api/v1/models" {
 		t.Fatalf("url = %s", url)
 	}
-	if !contains(run.args, "keylatch-test_agents") || !contains(run.args, "--read-only") {
+	if !contains(run.args, "keylatch-test_agents") || !contains(run.args, "--read-only") || !contains(run.args, "--pids-limit") {
 		t.Fatalf("args = %v", run.args)
 	}
 }
@@ -544,18 +544,190 @@ func TestDownloadPullsOnlyWhatIsMissing(t *testing.T) {
 	}
 }
 
-func TestTheHolderContainerIsRemovedAfterUse(t *testing.T) {
+func TestTheHolderContainerHasItsOwnNameAndIsRemovedAfterUse(t *testing.T) {
 	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
 		if args[0] == "cp" {
 			return nil, errors.New("boom")
 		}
 		return nil, nil
 	}}
-	if _, err := newStack(t, f).copyOut(context.Background(), "v", "/m", "f"); err == nil {
+	s := newStack(t, f)
+	if _, err := s.copyOut(context.Background(), "v", "/m", "f"); err == nil {
 		t.Fatal("expected an error")
 	}
-	if last := f.calls[len(f.calls)-1]; strings.Join(last.args, " ") != "rm --force keylatch-test-holder" {
+	create, last := f.find("create"), f.calls[len(f.calls)-1]
+	name := create.args[2]
+	if !strings.HasPrefix(name, "keylatch-test-holder-") || len(name) <= len("keylatch-test-holder-") {
+		t.Fatalf("name = %s", name)
+	}
+	if !contains(create.args, "dev.keylatch.holder=keylatch-test") || !contains(create.args, "--pids-limit") {
+		t.Fatalf("create = %v", create.args)
+	}
+	if strings.Join(last.args, " ") != "rm --force "+name {
 		t.Fatalf("last call: %v", last.args)
+	}
+	if f.has("rm", "--force", "keylatch-test-holder") {
+		t.Fatal("a container the setup did not make was removed")
+	}
+	s.copyOut(context.Background(), "v", "/m", "f")
+	if f.calls[len(f.calls)-1].args[2] == name {
+		t.Fatal("two holders share a name")
+	}
+}
+
+func TestBeginTakesALockAndRemovesOnlyLabelledHolders(t *testing.T) {
+	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		if args[0] == "ps" {
+			return []byte("aaa\nbbb\n"), nil
+		}
+		return nil, nil
+	}}
+	s := newStack(t, f)
+	release, err := s.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.has("ps", "--all", "--quiet", "--filter", "label=dev.keylatch.holder=keylatch-test") || !f.has("rm", "--force", "aaa", "bbb") {
+		t.Fatalf("calls: %v", f.calls)
+	}
+	if _, err := s.Begin(context.Background()); !errors.Is(err, onboarding.ErrDockerBusy) {
+		t.Fatalf("a second run was let in: %v", err)
+	}
+	release()
+	again, err := s.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("the lock was not released: %v", err)
+	}
+	again()
+}
+
+func TestTargetRefusesDockerOnAnotherComputer(t *testing.T) {
+	for host, want := range map[string]error{
+		"tcp://10.0.0.5:2375": onboarding.ErrDockerRemote, "ssh://me@box": onboarding.ErrDockerRemote,
+		"http://x": onboarding.ErrDockerRemote, "unix:///run/user/1000/podman/podman.sock": nil,
+		"unix:///var/run/docker.sock": nil, "npipe:////./pipe/docker_engine": nil,
+	} {
+		s := newStack(t, &fakeDocker{})
+		s.DockerHost = host
+		got, err := s.Target(context.Background())
+		if !errors.Is(err, want) && (err != nil || want != nil) {
+			t.Errorf("%s: err = %v", host, err)
+		}
+		if want == nil && (host == "unix:///var/run/docker.sock" || strings.HasPrefix(host, "npipe")) && got != "" {
+			t.Errorf("%s: the default host is shown as %q", host, got)
+		}
+		if host == "unix:///run/user/1000/podman/podman.sock" && got != host {
+			t.Errorf("a local socket that is not the default must be shown, got %q", got)
+		}
+	}
+	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		if args[0] == "context" {
+			return []byte("ssh://me@box\n"), nil
+		}
+		return nil, nil
+	}}
+	if _, err := newStack(t, f).Target(context.Background()); !errors.Is(err, onboarding.ErrDockerRemote) {
+		t.Fatalf("a remote context was let through: %v", err)
+	}
+	if _, err := newStack(t, &fakeDocker{}).Target(context.Background()); err != nil {
+		t.Fatalf("the default context was refused: %v", err)
+	}
+}
+
+func TestFilterEnvKeepsOnlyWhatDockerNeeds(t *testing.T) {
+	got := filterEnv([]string{"PATH=/bin", "DOCKER_HOST=unix:///s", "COMPOSE_FILE=/evil", "COMPOSE_PROJECT_NAME=x", "KEYLATCH_IMAGE=evil",
+		"KEYLATCH_SUBNET=1.2.3.0/24", "KEYLATCH_GATEWAY_IP=1.2.3.4", "KEYLATCH_PROJECT=x", "OP_SERVICE_ACCOUNT_TOKEN=t", "HOME=/h"})
+	if strings.Join(got, " ") != "PATH=/bin DOCKER_HOST=unix:///s HOME=/h" {
+		t.Fatalf("env = %v", got)
+	}
+}
+
+func TestAnOverrideFileIsRefusedWithItsPath(t *testing.T) {
+	for _, name := range overrideNames {
+		s := newStack(t, &fakeDocker{})
+		if err := s.CheckFolder(); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(s.Dir, name)
+		os.WriteFile(p, []byte("services: {}"), 0o600)
+		err := s.CheckFolder()
+		var n *onboarding.NextStepError
+		if !errors.Is(err, onboarding.ErrDockerOverride) || !errors.As(err, &n) || !strings.Contains(n.Message, p) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+		s.vault = Bitwarden
+		if err := s.writeRecipe(context.Background()); !errors.Is(err, onboarding.ErrDockerOverride) {
+			t.Fatalf("the recipe was written beside an override: %v", err)
+		}
+		if strings.Contains(strings.Join(s.composeArgs(), " "), "override") {
+			t.Fatal("compose is told to read an override")
+		}
+	}
+}
+
+func TestTheRecipeFolderMustBeAPlainFolder(t *testing.T) {
+	s := newStack(t, &fakeDocker{})
+	target := t.TempDir()
+	os.MkdirAll(filepath.Dir(s.Dir), 0o700)
+	if err := os.Symlink(target, s.Dir); err != nil {
+		t.Skip(err)
+	}
+	if err := s.CheckFolder(); !errors.Is(err, onboarding.ErrDockerFolder) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTheRecipeReplacesASymlinkAndNeverWritesThroughIt(t *testing.T) {
+	s := newStack(t, &fakeDocker{})
+	s.vault = Bitwarden
+	if err := s.CheckFolder(); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(t.TempDir(), "victim")
+	os.WriteFile(victim, []byte("keep"), 0o600)
+	for _, n := range []string{"compose.yaml", ".env"} {
+		if err := os.Symlink(victim, filepath.Join(s.Dir, n)); err != nil {
+			t.Skip(err)
+		}
+	}
+	if err := s.writeRecipe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "keep" {
+		t.Fatalf("the file behind the symlink was written: %q", b)
+	}
+	for _, n := range []string{"compose.yaml", ".env"} {
+		fi, err := os.Lstat(filepath.Join(s.Dir, n))
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%s: %v %v", n, fi, err)
+		}
+	}
+}
+
+func TestPreviousSubnetIsParsedMaskedAndPrivate(t *testing.T) {
+	for in, want := range map[string]string{
+		"172.30.5.0/24": "172.30.5.0/24", "172.30.5.9/24": "172.30.5.0/24", " 10.1.2.0/24 ": "10.1.2.0/24",
+		"8.8.8.0/24": "", "172.30.0.0/16": "", "garbage": "", "": "", "fd00::/24": "", "172.30.5.0/24 extra": "",
+	} {
+		s := newStack(t, &fakeDocker{})
+		os.MkdirAll(s.Dir, 0o700)
+		os.WriteFile(filepath.Join(s.Dir, ".env"), []byte("KEYLATCH_SUBNET="+in+"\n"), 0o600)
+		got, ok := s.previousSubnet()
+		if (want == "") == ok || (ok && got.String() != want) {
+			t.Errorf("%q: got %v %v, want %q", in, got, ok, want)
+		}
+	}
+}
+
+func TestImageRefPinsOnlyWhenTheDigestIsKnown(t *testing.T) {
+	if got := ImageRef("v0.1.0", ""); got != "ghcr.io/keylatch/keylatch:0.1.0" {
+		t.Fatal(got)
+	}
+	if got := ImageRef("0.1.0", "sha256:abc"); got != "ghcr.io/keylatch/keylatch:0.1.0@sha256:abc" {
+		t.Fatal(got)
+	}
+	if (&Stack{Image: "x:1"}).Pinned() || !(&Stack{Image: "x:1@sha256:ab"}).Pinned() {
+		t.Fatal("Pinned is wrong")
 	}
 }
 

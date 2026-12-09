@@ -122,8 +122,7 @@ func (w *dockerWorld) ran(words ...string) bool {
 func dockerFixture(t *testing.T, w *dockerWorld, secrets ...string) {
 	t.Helper()
 	cdIsolate(t)
-	t.Setenv("KEYLATCH_DOCKER_PROJECT", "")
-	t.Setenv("KEYLATCH_DOCKER_IMAGE", "")
+	t.Setenv("DOCKER_HOST", "")
 	prevRunner, prevTTY, prevHidden := dockerRunner, setupDockerTerminal, promptHiddenFn
 	t.Cleanup(func() { dockerRunner, setupDockerTerminal, promptHiddenFn = prevRunner, prevTTY, prevHidden })
 	dockerRunner, setupDockerTerminal = w, func() bool { return true }
@@ -210,7 +209,7 @@ func indexOfCall(t *testing.T, w *dockerWorld, word string) int {
 	return -1
 }
 
-func TestSetupDockerSaysSavedNotFinishedWhenTheRequestFails(t *testing.T) {
+func TestSetupDockerSaysSavedWhenTheRequestFails(t *testing.T) {
 	w := newDockerWorld()
 	w.probe = "401"
 	dockerFixture(t, w, "OP-TOKEN", "OR-KEY")
@@ -234,16 +233,48 @@ func TestSetupDockerStopsAtTheFirstFailureWithOneNextStep(t *testing.T) {
 	assert.Contains(t, out, "!!  Docker is not installed")
 	assert.Contains(t, out, "Next: keylatch setup docker")
 	assert.NotContains(t, out, "Saved")
-	assert.Len(t, w.calls, 1)
+	assert.False(t, w.ran("cp", "-"))
+	assert.Equal(t, "version", w.calls[len(w.calls)-1][0], "nothing runs after Docker is found missing")
 }
 
-func TestSetupDockerRefusesAnInvalidProjectName(t *testing.T) {
+func TestSetupDockerRefusesARemoteDockerBeforeAskingForAnything(t *testing.T) {
+	for _, host := range []string{"tcp://10.0.0.5:2375", "ssh://me@box"} {
+		w := newDockerWorld()
+		dockerFixture(t, w)
+		t.Setenv("DOCKER_HOST", host)
+		out, _, err := caRun(t, strings.NewReader("2\n"), "setup", "docker")
+		require.ErrorIs(t, err, onboarding.ErrDockerRemote)
+		assert.NotContains(t, out, "Where do you keep your keys")
+		assert.False(t, w.ran("cp", "-"), "something was copied to a remote Docker")
+	}
+}
+
+func TestSetupDockerShowsTheImageAndTheDockerBeforeTheFirstSecret(t *testing.T) {
+	w := newDockerWorld()
+	dockerFixture(t, w, "BW-ID", "BW-SECRET", "BW-PASSWORD", "OR-KEY")
+	t.Setenv("DOCKER_HOST", "unix:///run/user/1000/podman/podman.sock")
+	out, _, err := caRun(t, strings.NewReader("2\n"), "setup", "docker")
+	require.NoError(t, err, out)
+	image := strings.Index(out, "Image: ghcr.io/keylatch/keylatch:")
+	host := strings.Index(out, "Docker at: unix:///run/user/1000/podman/podman.sock")
+	ask := strings.Index(out, "Where do you keep your keys")
+	require.True(t, image >= 0 && host >= 0 && ask >= 0, out)
+	assert.Less(t, image, ask)
+	assert.Less(t, host, ask)
+	assert.Contains(t, out, "not pinned")
+}
+
+func TestSetupDockerRefusesAnOverrideFileBeforeAskingForAnything(t *testing.T) {
 	w := newDockerWorld()
 	dockerFixture(t, w)
-	t.Setenv("KEYLATCH_DOCKER_PROJECT", "-x; rm")
-	_, _, err := caRun(t, strings.NewReader(""), "setup", "docker")
-	require.Error(t, err)
-	assert.Empty(t, w.calls)
+	dir := os.Getenv("KEYLATCH_CONFIG_DIR") + "/docker"
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(dir+"/compose.override.yaml", []byte("services: {}"), 0o600))
+	out, _, err := caRun(t, strings.NewReader("2\n"), "setup", "docker")
+	require.ErrorIs(t, err, onboarding.ErrDockerOverride)
+	assert.Contains(t, err.Error(), dir+"/compose.override.yaml")
+	assert.NotContains(t, out, "Where do you keep your keys")
+	assert.False(t, w.ran("cp", "-"))
 }
 
 func TestSetupDockerWritesNothingSecretUnderTheConfigDirectory(t *testing.T) {

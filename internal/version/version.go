@@ -27,6 +27,9 @@ var (
 	Version   = defaultVersion
 	Commit    = unknown
 	BuildDate = unknown
+	// ImageDigest is the digest of the release image for this version, as
+	// "sha256:...", when the build knows it; setup docker then pins the image.
+	ImageDigest = ""
 )
 
 func init() {

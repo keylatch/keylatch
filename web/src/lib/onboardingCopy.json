@@ -353,6 +353,16 @@
       "next": "keylatch connection add"
     },
     {
+      "code": "docker_busy",
+      "message": "Another Docker setup is already running. Wait for it to end.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_folder",
+      "message": "Keylatch's Docker folder is not a plain folder. Remove it, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "docker_image",
       "message": "Keylatch could not be downloaded. Check your internet connection.",
       "next": "keylatch setup docker"
@@ -380,6 +390,16 @@
     {
       "code": "docker_old",
       "message": "Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_override",
+      "message": "A compose override file is in Keylatch's Docker folder, and Keylatch does not run with one. Remove it, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_remote",
+      "message": "Docker here is on another computer. Keylatch only sets up Docker on this computer.",
       "next": "keylatch setup docker"
     },
     {

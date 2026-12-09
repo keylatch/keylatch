@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -59,6 +58,10 @@ type Stack struct {
 	// ProbeImage sends the test request. Empty means DefaultProbeImage.
 	ProbeImage string
 	Docker     Runner
+	// DockerHost is the DOCKER_HOST of the person's environment, if any.
+	DockerHost string
+	// ExtraFile is one more compose file, used only by the end-to-end test.
+	ExtraFile string
 	// Addrs lists the addresses of this computer's network interfaces.
 	Addrs func() ([]netip.Prefix, error)
 	// Now is the clock. Nil means time.Now.
@@ -309,7 +312,7 @@ func (s *Stack) Try(ctx context.Context) error {
 	cfg := append(append([]byte(`header = "Authorization: Bearer `), tok...), '"', '\n')
 	defer clear(cfg)
 	out, err := s.Docker.Output(ctx, bytes.NewReader(cfg), "run", "--rm", "-i", "--network", s.Network(),
-		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", s.probe(),
+		"--read-only", "--cap-drop", "ALL", "--pids-limit", "64", "--security-opt", "no-new-privileges:true", s.probe(),
 		"-sS", "--max-time", "30", "-o", "/dev/null", "-w", "%{http_code}", "--config", "-", s.Address()+tryPath)
 	if err != nil {
 		return onboarding.ErrDockerTryFailed.With(err)
@@ -350,15 +353,10 @@ func expiry(tok []byte) (time.Time, error) {
 
 func (s *Stack) composeArgs() []string {
 	args := []string{"compose", "--project-name", s.Project, "--project-directory", s.Dir, "--file", filepath.Join(s.Dir, "compose.yaml")}
-	if o := filepath.Join(s.Dir, "compose.override.yaml"); fileExists(o) {
-		args = append(args, "--file", o)
+	if s.ExtraFile != "" {
+		args = append(args, "--file", s.ExtraFile)
 	}
 	return args
-}
-
-func fileExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
 }
 
 func (s *Stack) compose(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
@@ -461,14 +459,75 @@ func (s *Stack) copyOut(ctx context.Context, volume, mount, file string) ([]byte
 	return data, err
 }
 
+// holderLabel marks the containers Keylatch makes only to reach a volume.
+const holderLabel = "dev.keylatch.holder"
+
 // withHolder runs f with a container that is created, never started, only to
-// reach a volume with docker cp. It is removed afterwards.
+// reach a volume with docker cp. Its name is its own, and it is removed
+// afterwards.
 func (s *Stack) withHolder(ctx context.Context, volume, mount string, f func(name string) error) error {
-	name := s.Project + "-holder"
-	_, _ = s.Docker.Output(ctx, nil, "rm", "--force", name)
-	if _, err := s.Docker.Output(ctx, nil, "create", "--name", name, "--volume", volume+":"+mount, s.Image); err != nil {
+	var id [6]byte
+	if _, err := randRead(id[:]); err != nil {
+		return err
+	}
+	name := fmt.Sprintf("%s-holder-%x", s.Project, id)
+	if _, err := s.Docker.Output(ctx, nil, "create", "--name", name, "--label", holderLabel+"="+s.Project,
+		"--pids-limit", "16", "--volume", volume+":"+mount, s.Image); err != nil {
 		return err
 	}
 	defer func() { _, _ = s.Docker.Output(context.WithoutCancel(ctx), nil, "rm", "--force", name) }()
 	return f(name)
+}
+
+// Begin takes the lock that keeps two setups from running at once and removes
+// holder containers a stopped run left behind, found by their label. Call the
+// returned function when done.
+func (s *Stack) Begin(ctx context.Context) (func(), error) {
+	if err := s.CheckFolder(); err != nil {
+		return nil, err
+	}
+	release, err := lockFile(filepath.Join(s.Dir, "setup.lock"))
+	if err != nil {
+		return nil, onboarding.ErrDockerBusy.With(err)
+	}
+	out, err := s.Docker.Output(ctx, nil, "ps", "--all", "--quiet", "--filter", "label="+holderLabel+"="+s.Project)
+	if err == nil {
+		if ids := strings.Fields(string(out)); len(ids) > 0 {
+			_, _ = s.Docker.Output(ctx, nil, append([]string{"rm", "--force"}, ids...)...)
+		}
+	}
+	return release, nil
+}
+
+// Target says which Docker the commands go to. It refuses one on another
+// computer, since the vault login would travel there. The host is empty for
+// the default local one.
+func (s *Stack) Target(ctx context.Context) (string, error) {
+	host := strings.TrimSpace(s.DockerHost)
+	if host == "" {
+		out, err := s.Docker.Output(ctx, nil, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+		if err == nil {
+			host = strings.TrimSpace(string(out))
+		}
+	}
+	if host != "" && !strings.HasPrefix(host, "unix://") && !strings.HasPrefix(host, "npipe://") {
+		return host, onboarding.ErrDockerRemote
+	}
+	if host == "unix:///var/run/docker.sock" || host == "npipe:////./pipe/docker_engine" {
+		host = ""
+	}
+	return host, nil
+}
+
+// Pinned reports whether the image is named by its digest, not only by a tag.
+func (s *Stack) Pinned() bool { return strings.Contains(s.Image, "@sha256:") }
+
+// ImageRef names the release image for a version, by digest when the build
+// knows it.
+func ImageRef(version, digest string) string {
+	ref := "ghcr.io/keylatch/keylatch:" + strings.TrimPrefix(version, "v")
+	if digest != "" {
+		ref += "@" + digest
+	}
+	return ref
 }

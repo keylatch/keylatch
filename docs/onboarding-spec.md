@@ -138,12 +138,16 @@ A build without the list, such as a development build, does not suggest the desk
 | connect_replace | This provider is already connected. Replacing its key needs you in a terminal. | keylatch connection add &lt;provider&gt; |
 | connect_retry | The key was saved, but the provider could not be reached to check it. Check it again in a moment. | keylatch doctor |
 | connect_verify_failed | Keylatch could not add this connection or could not verify it with the provider, so nothing was saved. | keylatch connection add |
+| docker_busy | Another Docker setup is already running. Wait for it to end. | keylatch setup docker |
+| docker_folder | Keylatch's Docker folder is not a plain folder. Remove it, then run this again. | keylatch setup docker |
 | docker_image | Keylatch could not be downloaded. Check your internet connection. | keylatch setup docker |
 | docker_key_rejected | The service did not accept the key, or could not be reached. Run this again and check the key. | keylatch setup docker |
 | docker_missing | Docker is not installed. Install Docker, then run this again. | keylatch setup docker |
 | docker_network | Docker has no free address range left for Keylatch. Remove a Docker network you no longer use. | keylatch setup docker |
 | docker_no_token | No pass for your agents was created. | keylatch setup docker |
 | docker_old | Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again. | keylatch setup docker |
+| docker_override | A compose override file is in Keylatch's Docker folder, and Keylatch does not run with one. Remove it, then run this again. | keylatch setup docker |
+| docker_remote | Docker here is on another computer. Keylatch only sets up Docker on this computer. | keylatch setup docker |
 | docker_start | Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker. | keylatch setup docker |
 | docker_stopped | Docker is not running, or you may not use it. Start Docker, then run this again. | keylatch setup docker |
 | docker_token_missing | No gateway token was issued for the agents in other containers. | docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; |

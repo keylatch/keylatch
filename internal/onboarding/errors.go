@@ -117,6 +117,10 @@ var (
 	ErrDockerStart         = newError("docker_start", "Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker.", "keylatch setup docker")
 	ErrDockerNoToken       = newError("docker_no_token", "No pass for your agents was created.", "keylatch setup docker")
 	ErrDockerTryFailed     = newError("docker_try_failed", "The test request did not work.", "keylatch setup docker")
+	ErrDockerOverride      = newError("docker_override", "A compose override file is in Keylatch's Docker folder, and Keylatch does not run with one. Remove it, then run this again.", "keylatch setup docker")
+	ErrDockerFolder        = newError("docker_folder", "Keylatch's Docker folder is not a plain folder. Remove it, then run this again.", "keylatch setup docker")
+	ErrDockerRemote        = newError("docker_remote", "Docker here is on another computer. Keylatch only sets up Docker on this computer.", "keylatch setup docker")
+	ErrDockerBusy          = newError("docker_busy", "Another Docker setup is already running. Wait for it to end.", "keylatch setup docker")
 	ErrTerminalRequired    = newError("terminal_required", "This command asks you questions, so run it yourself in a terminal.", "keylatch setup docker")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
@@ -131,6 +135,7 @@ func Catalogue() []*NextStepError {
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
 		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
 		ErrDockerMissing, ErrDockerStopped, ErrDockerOld, ErrDockerImage, ErrDockerNetwork, ErrDockerVaultLogin,
+		ErrDockerOverride, ErrDockerFolder, ErrDockerRemote, ErrDockerBusy,
 		ErrDockerKeyRejected, ErrDockerStart, ErrDockerNoToken, ErrDockerTryFailed, ErrTerminalRequired, ErrCancelled,
 		ErrKeyRequired, ErrRequestInvalid,
 		ErrAdminRequired, ErrTryPolicy, ErrTryNotRunnable, ErrBrokerBusy, ErrBrokerCooldown, ErrTryBusy,
