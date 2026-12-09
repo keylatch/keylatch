@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/paths"
@@ -52,13 +53,15 @@ func TestGatewayConfigErrorsSayHowToRecover(t *testing.T) {
 	t.Setenv("KEYLATCH_CONFIG", cfgPath)
 
 	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"version":1}`), 0o600))
-	require.NoError(t, os.Chmod(cfgPath, 0o666))
-	_, err := loadGatewayConfig()
-	assert.ErrorContains(t, err, "chmod 600 "+shQuote(cfgPath))
+	if runtime.GOOS != "windows" { // Windows has no mode bits; its operator file is not checked for them.
+		require.NoError(t, os.Chmod(cfgPath, 0o666))
+		_, err := loadGatewayConfig()
+		assert.ErrorContains(t, err, "chmod 600 "+shQuote(cfgPath))
+		require.NoError(t, os.Chmod(cfgPath, 0o600))
+	}
 
-	require.NoError(t, os.Chmod(cfgPath, 0o600))
 	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"version":1,"bogus":true}`), 0o600))
-	_, err = loadGatewayConfig()
+	_, err := loadGatewayConfig()
 	assert.ErrorContains(t, err, "unknown field")
 	assert.ErrorContains(t, err, "remove or correct that field")
 
