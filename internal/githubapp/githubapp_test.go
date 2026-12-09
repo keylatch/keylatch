@@ -541,3 +541,32 @@ func TestServerLimitsConnections(t *testing.T) {
 		c.Close()
 	}
 }
+
+func TestOddOwnerOrNameIsRefused(t *testing.T) {
+	for name, mod := range map[string]func(*githubapptest.Fake){
+		"owner with spaces": func(f *githubapptest.Fake) { f.OwnerLogin = "evil owner" },
+		"owner too long":    func(f *githubapptest.Fake) { f.OwnerLogin = strings.Repeat("a", 80) },
+		"name with escape":  func(f *githubapptest.Fake) { f.ConvertName = "Keylatch \x1b[2J" },
+		"name too long":     func(f *githubapptest.Fake) { f.ConvertName = strings.Repeat("n", 101) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := githubapptest.New(t)
+			mod(f)
+			_, err := Create(context.Background(), cfg(f))
+			requireAppError(t, err, ErrAppMismatch)
+		})
+	}
+}
+
+func TestResultCarriesTheNameAskedFor(t *testing.T) {
+	f := githubapptest.New(t)
+	f.OnInstalled = installed(f, githubapptest.Install{ID: 7, Login: "octo", Repos: []string{"octo/app"}})
+	res, err := Create(context.Background(), cfg(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Zero()
+	if !strings.HasPrefix(res.AskedName, "Keylatch ") || res.AskedName == res.Name {
+		t.Fatalf("asked %q, got %q", res.AskedName, res.Name)
+	}
+}

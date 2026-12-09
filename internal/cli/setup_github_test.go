@@ -319,8 +319,16 @@ func TestSetupGitHubSaysHowManyWereNotTested(t *testing.T) {
 // make a connection the way another process would.
 type failingVault struct {
 	*memVault
-	failOn   string
-	intruder string
+	failOn     string
+	intruder   string
+	deleteFail bool
+}
+
+func (v *failingVault) Delete(ctx context.Context, p string) error {
+	if v.deleteFail {
+		return errors.New("vault delete failed")
+	}
+	return v.memVault.Delete(ctx, p)
 }
 
 func (v *failingVault) Set(ctx context.Context, p string, b []byte, m backend.Meta) error {
@@ -355,4 +363,45 @@ func repoList(owner string, n int) []string {
 		out = append(out, fmt.Sprintf("%s/r%02d", owner, i))
 	}
 	return out
+}
+
+func TestSetupGitHubFailedSaveLeavesNothingInEitherOrder(t *testing.T) {
+	// Secrets first, metadata last: a failure on any write must leave nothing,
+	// and the next run must not see a connection.
+	for _, failOn := range []string{"private_key", "config/app_id", "config/installation_octo", "/meta"} {
+		t.Run(failOn, func(t *testing.T) {
+			r := newGitHubRig(t)
+			r.g.store = &failingVault{memVault: r.vault, failOn: failOn}
+			err := r.g.run(context.Background())
+			assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+			assert.Empty(t, r.vault.m)
+			assert.Error(t, r.g.stored(context.Background()))
+		})
+	}
+}
+
+func TestSetupGitHubSaysWhenTheVaultKeepsPartOfAFailedSave(t *testing.T) {
+	r := newGitHubRig(t)
+	r.g.store = &failingVault{memVault: r.vault, failOn: "config/app_id", deleteFail: true}
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.out.String(), "Part of the new connection may remain in the vault. Remove it with: keylatch connection remove github-app")
+}
+
+func TestSetupGitHubAnotherProcessConnectionIsReportedAndKept(t *testing.T) {
+	r := newGitHubRig(t)
+	meta := "default/code-hosting/github-app/meta"
+	r.g.store = &failingVault{memVault: r.vault, failOn: "config/app_id", intruder: meta}
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.vault.m, meta)
+	assert.Contains(t, r.out.String(), "Another connection to GitHub appeared")
+}
+
+func TestSetupGitHubApprovalShowsBothNamesAndCapsLengths(t *testing.T) {
+	r := newGitHubRig(t)
+	r.fake.ConvertName = strings.Repeat("N", 100)
+	require.NoError(t, r.g.run(context.Background()))
+	a := r.asked[0]
+	assert.Contains(t, a, "Keylatch asked for")
+	assert.NotContains(t, a, strings.Repeat("N", 70))
+	assert.Contains(t, a, strings.Repeat("N", 60)+"...")
 }

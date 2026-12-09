@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type app struct {
@@ -95,11 +97,20 @@ func (a API) convert(ctx context.Context, code, wantOrg string) (*app, error) {
 		return nil, ErrExchange
 	}
 	got := &app{id: reply.ID, slug: reply.Slug, name: reply.Name, owner: reply.Owner.Login, ownerType: reply.Owner.Type, perms: reply.Permissions, key: reply.PEM}
-	if !maps.Equal(reply.Permissions, Permissions) || len(reply.Events) != 0 ||
+	if !orgRE.MatchString(reply.Owner.Login) || !plainName(reply.Name) || !maps.Equal(reply.Permissions, Permissions) || len(reply.Events) != 0 ||
 		(wantOrg != "" && !strings.EqualFold(reply.Owner.Login, wantOrg)) {
 		clear(got.key)
 		got.key = nil
 		return got, ErrAppMismatch
 	}
 	return got, nil
+}
+
+// plainName reports whether s is a short name with nothing that could rewrite
+// a terminal.
+func plainName(s string) bool {
+	if n := utf8.RuneCountInString(s); n == 0 || n > 100 {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
 }

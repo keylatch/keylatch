@@ -60,6 +60,7 @@ type Fake struct {
 	ConvertPerms  map[string]string
 	ConvertEvents []string
 	OwnerLogin    string
+	ConvertName   string
 	OwnerType     string
 	// DelayConvert holds the conversion reply back.
 	DelayConvert time.Duration
@@ -166,6 +167,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		events, login, typ, delay := f.ConvertEvents, f.OwnerLogin, f.OwnerType, f.DelayConvert
 		f.mu.Unlock()
+		name := f.ConvertName
+		if name == "" {
+			name = "Keylatch fake"
+		}
 		if login == "" {
 			login = "octo"
 		}
@@ -179,7 +184,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(201)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": AppID, "slug": Slug, "name": "Keylatch fake", "permissions": perms, "events": events,
+			"id": AppID, "slug": Slug, "name": name, "permissions": perms, "events": events,
 			"owner": map[string]any{"login": login, "type": typ},
 			"pem":   f.PEM, "client_secret": ClientSecret, "webhook_secret": WebhookSecret,
 		})

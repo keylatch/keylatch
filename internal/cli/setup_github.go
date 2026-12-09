@@ -284,10 +284,15 @@ func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) (retErr e
 		if errors.Is(err, connections.ErrConnectionExists) {
 			return onboarding.ErrConnectReplace
 		}
-		// Remove what was written only if no other process has made a
-		// connection of its own in the meantime.
-		if g.stored(ctx) != nil {
-			_ = connections.Delete(ctx, githubConnection, "", githubNamespace, g.store)
+		// Another process made a connection meanwhile: leave everything, since
+		// what is stored may be theirs, and say so.
+		if g.stored(ctx) == nil {
+			g.screen.problem("Another connection to GitHub appeared while this one was saved. Check it with: keylatch connection show github-app")
+			return onboarding.ErrConnectReplace
+		}
+		// Nothing else owns it, so take back whatever was written, key first.
+		if derr := connections.Delete(ctx, githubConnection, "", githubNamespace, g.store); derr != nil {
+			g.screen.problem("Part of the new connection may remain in the vault. Remove it with: keylatch connection remove github-app")
 		}
 		return onboarding.ErrConnectVerifyFailed.With(err)
 	}
@@ -302,6 +307,15 @@ func printable(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// shorten makes text from GitHub safe and at most 60 characters.
+func shorten(s string) string {
+	s = printable(s)
+	if r := []rune(s); len(r) > 60 {
+		return string(r[:60]) + "..."
+	}
+	return s
 }
 
 // appLeft tells the person the App is still on GitHub.
@@ -324,8 +338,12 @@ func githubApprovalSummary(res *githubapp.Result) string {
 	for _, k := range slices.Sorted(maps.Keys(res.Permissions)) {
 		perms = append(perms, k+"="+res.Permissions[k])
 	}
-	s := fmt.Sprintf("Save the GitHub App %q (%s, App ID %s), owned by the GitHub account %q (%s), as the connection %s, with its private key. Permissions: %s. It reaches %d repositories: %s",
-		printable(res.Name), printable(res.Slug), res.AppID, printable(res.Owner), printable(res.OwnerType), githubConnection,
+	name := fmt.Sprintf("%q", shorten(res.Name))
+	if res.Name != res.AskedName {
+		name += fmt.Sprintf(" (Keylatch asked for %q)", shorten(res.AskedName))
+	}
+	s := fmt.Sprintf("Save the GitHub App %s (%s, App ID %s), owned by the GitHub account %q (%s), as the connection %s, with its private key. Permissions: %s. It reaches %d repositories: %s",
+		name, shorten(res.Slug), res.AppID, shorten(res.Owner), shorten(res.OwnerType), githubConnection,
 		strings.Join(perms, ", "), len(repos), printable(strings.Join(shown, ", ")))
 	if len(repos) > len(shown) {
 		s += fmt.Sprintf(" and %d more", len(repos)-len(shown))

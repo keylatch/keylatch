@@ -98,7 +98,9 @@ type Result struct {
 	AppID string
 	Slug  string
 	// Name, Owner and Permissions are what GitHub says about the new App.
-	Name        string
+	Name string
+	// AskedName is the name the manifest asked for; GitHub may change it.
+	AskedName   string
 	Owner       string
 	OwnerType   string
 	Permissions map[string]string
@@ -186,8 +188,9 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		return nil, ErrListen
 	}
 	addr := ln.Addr().String()
+	askedName := "Keylatch " + hex.EncodeToString(suffix)
 	m, err := json.Marshal(manifest{
-		Name:        "Keylatch " + hex.EncodeToString(suffix),
+		Name:        askedName,
 		URL:         homepage,
 		RedirectURL: "http://" + addr + "/callback",
 		Permissions: Permissions,
@@ -287,7 +290,7 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		}
 	}
 
-	res := &Result{AppID: appID, Slug: a.slug, Name: a.name, Owner: a.owner, OwnerType: a.ownerType, Permissions: a.perms, SettingsURL: settings, Key: append([]byte(nil), a.key...)}
+	res := &Result{AppID: appID, Slug: a.slug, Name: a.name, AskedName: askedName, Owner: a.owner, OwnerType: a.ownerType, Permissions: a.perms, SettingsURL: settings, Key: append([]byte(nil), a.key...)}
 	for _, in := range found {
 		owner := strings.ToLower(in.Account.Login)
 		if !loginRE.MatchString(owner) {
