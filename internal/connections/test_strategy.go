@@ -18,8 +18,28 @@ import (
 	refstore "github.com/keylatch/keylatch/internal/store"
 )
 
-// errResolveRef carries no reference, stderr or plaintext: resolver errors can echo them.
-var errResolveRef = errors.New("resolve external store reference failed")
+// resolveRefError carries no reference, stderr or plaintext: resolver errors
+// can echo them. Cause is one of the fixed TestResult.Cause values.
+type resolveRefError struct{ Cause string }
+
+func (e *resolveRefError) Error() string {
+	return "resolve external store reference failed: " + e.Cause
+}
+
+// classifyResolveError names why a reference did not resolve. It reads the
+// error only to choose among fixed causes.
+func classifyResolveError(err error) *resolveRefError {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(err, refstore.ErrBinaryNotFound):
+		return &resolveRefError{"reference_tool_missing"}
+	case strings.Contains(msg, "sign in") || strings.Contains(msg, "signed in") || strings.Contains(msg, "authentication") || strings.Contains(msg, "unauthorized"):
+		return &resolveRefError{"reference_not_signed_in"}
+	case strings.Contains(msg, "not found") || strings.Contains(msg, "no item"):
+		return &resolveRefError{"reference_not_found"}
+	}
+	return &resolveRefError{"reference_unresolved"}
+}
 
 // resolveRef is a test seam for the resolver that reads an external store reference.
 var resolveRef = func(ctx context.Context, ref string) ([]byte, error) {
@@ -40,7 +60,7 @@ func readField(ctx context.Context, store Store, path string) ([]byte, error) {
 	resolved, rerr := resolveRef(ctx, string(value))
 	zeroBytes(value)
 	if rerr != nil {
-		return nil, errResolveRef
+		return nil, classifyResolveError(rerr)
 	}
 	return resolved, nil
 }
@@ -94,6 +114,10 @@ func Test(ctx context.Context, provider, account, namespace string, store Store,
 	if err != nil {
 		// Map error to NetworkError — never expose raw error message.
 		result.Status = TestStatusNetworkError
+		var rre *resolveRefError
+		if errors.As(err, &rre) {
+			result.Cause = rre.Cause
+		}
 		return result, nil
 	}
 
@@ -179,7 +203,8 @@ func runHTTPStrategy(
 		sf := tmpl.SecretFields[0]
 		fieldPath := secretFieldPath(namespace, cat, provider, sf.Name)
 		authValue, err := readField(ctx, store, fieldPath)
-		if errors.Is(err, errResolveRef) {
+		var rre *resolveRefError
+		if errors.As(err, &rre) {
 			return TestResult{}, err
 		}
 		if err == nil && len(authValue) > 0 {

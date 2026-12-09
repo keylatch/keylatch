@@ -73,6 +73,11 @@ func cbIsolate(t *testing.T) string {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("KEYLATCH_CONFIG_DIR", cfgDir)
+	// The operator config is read from the user database's home, not $HOME;
+	// a test must never read the real one.
+	prevOperatorHome := operatorHome
+	operatorHome = func() (string, error) { return home, nil }
+	t.Cleanup(func() { operatorHome = prevOperatorHome })
 	for _, k := range []string{
 		"KEYLATCH_ACTORS_PATH", "KEYLATCH_APPROVALS_DIR", "KEYLATCH_AUDIT_PATH",
 		"KEYLATCH_AUDIT_SALT_PATH", "KEYLATCH_CONFIG", "KEYLATCH_DAEMON_STATE_PATH",

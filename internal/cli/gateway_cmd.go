@@ -240,7 +240,12 @@ func newGatewayUpCmd() *cobra.Command {
 			// otherwise run on a loopback listener and no backend.
 			opCfg, cfgErr := mintPolicyConfig()
 			if cfgErr != nil {
-				return NewUsageError("gateway up: the operator config cannot be used: %v", cfgErr)
+				opPath := "the operator config"
+				if home, herr := operatorHome(); herr == nil {
+					opPath = paths.DefaultConfig(home)
+					cfgErr = describeConfigError(opPath, cfgErr)
+				}
+				return NewUsageError("gateway up: %s cannot be used: %v", opPath, cfgErr)
 			}
 			cfgSettings := settingsFromConfig(opCfg)
 			var listenAddr string

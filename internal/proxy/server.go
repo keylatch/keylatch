@@ -372,6 +372,9 @@ func (s *Server) logSelectionRefusal(refusal, host string) {
 	if !s.refusalLog.Allow(refusal) {
 		return
 	}
+	if len(host) > 80 {
+		host = host[:80] + "..."
+	}
 	slog.Warn("github proxy refused a caller: "+refusal,
 		"reason", refusal,
 		"host", host,

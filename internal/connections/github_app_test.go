@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	refstore "github.com/keylatch/keylatch/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -152,5 +153,31 @@ func TestConnectionTestReportsAnUnresolvableReferenceWithoutLeakingIt(t *testing
 	require.NoError(t, err)
 	assert.Equal(t, TestStatusNetworkError, res.Status)
 	assert.Empty(t, tr.reqs, "nothing is sent when the key cannot be read")
-	assert.NotContains(t, res.Status+res.Connection, "op://")
+	assert.NotContains(t, res.Status+res.Connection+res.Cause, "://")
+	assert.Equal(t, "reference_not_found", res.Cause)
+}
+
+func TestConnectionTestSaysWhyAReferenceDidNotResolve(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want string
+	}{
+		"tool missing":   {refstore.ErrBinaryNotFound, "reference_tool_missing"},
+		"not signed in":  {errors.New("tool exited 1: not signed in"), "reference_not_signed_in"},
+		"not found":      {errors.New("tool exited 1: item or field not found"), "reference_not_found"},
+		"something else": {errors.New("boom"), "reference_unresolved"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			store := newMockStore()
+			connectGitHubApp(t, store, []byte("op://vault/app/key"), nil)
+			prev := resolveRef
+			resolveRef = func(context.Context, string) ([]byte, error) { return nil, tc.err }
+			t.Cleanup(func() { resolveRef = prev })
+			res, err := Test(context.Background(), "github-app", "", "work", store, &http.Client{Transport: &captureTransport{status: 200}})
+			require.NoError(t, err)
+			assert.Equal(t, TestStatusNetworkError, res.Status)
+			assert.Equal(t, tc.want, res.Cause)
+		})
+	}
 }

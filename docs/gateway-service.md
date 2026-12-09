@@ -535,7 +535,7 @@ mismatch (one owner's proxy user asking for another owner's repository) is `owne
 ### Troubleshooting the proxy
 
 When a guest cannot get a token the guest sees only `503 credential_unavailable`; the cause is in the
-host log (`journalctl --user -u keylatch-gateway`), one line per installation and cause per minute,
+host log (`journalctl --user -u keylatch-gateway`), one line per minute for each connection, host, owner, cause and HTTP status,
 never with a key, token, reference or anything GitHub answered. The line says `cause`, the
 `connection`, the `owner` and the `fix`:
 
@@ -545,7 +545,7 @@ never with a key, token, reference or anything GitHub answered. The line says `c
 | `github_refused`, `http_status=401` | GitHub did not accept the App's credentials: check `app_id` and that the private key is a current key of the App. |
 | `github_refused`, `http_status=403` | The App is suspended or may not create this token (permissions). |
 | `github_refused`, `http_status=404` | GitHub does not know the installation id: check `installation_<owner>` and that the App is installed on that account. |
-| `github_refused`, `http_status=422` | A repository listed for the installation does not exist or the App is not installed on it. Correct the list in `gateway.json` and apply it, or install the App on that repository. The listener never drops a repository from the token on its own. |
+| `github_refused`, `http_status=422` | A repository listed for the installation does not exist or the App is not installed on it. Correct the list in the file you apply, or install the App on that repository. The listener never drops a repository from the token on its own. |
 | `reply_mismatch` | GitHub issued a token for other repositories or permissions than requested; it was revoked. Check the installation's repositories and permissions against the App's settings. |
 | `github_unreachable` | The request to GitHub failed: check the host's network and DNS. |
 

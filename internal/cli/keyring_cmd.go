@@ -154,7 +154,10 @@ func openKeyringAt(krPath string, interactive bool) (*keyring.Keyring, filebe.KE
 	// Only a passphrase-wrapped keyring has a passphrase to ask for. A key
 	// sealed for the gateway service (age-env, held by the unit) has none.
 	if kekType, typeErr := file.KeyringKEKType(krPath); typeErr == nil && kekType != "" && kekType != "passphrase" {
-		return nil, nil, "", fmt.Errorf("open keyring %q: the vault key is not available to this process (KEK type %s): when it is sealed for the gateway service, run the command with the service credential, see %s", krPath, kekType, sealedKeyDoc)
+		if kekType == "age-env" {
+			return nil, nil, "", fmt.Errorf("open keyring %q: the vault key is not available to this process (KEK type age-env): when it is sealed for the gateway service, run the command with the service credential, see %s", krPath, sealedKeyDoc)
+		}
+		return nil, nil, "", fmt.Errorf("open keyring %q: the vault key is not available to this process (KEK type %s)", krPath, kekType)
 	}
 	if !interactive || len(kf.Salt) == 0 {
 		return nil, nil, "", fmt.Errorf("open keyring %q: no KEK available without a passphrase", krPath)

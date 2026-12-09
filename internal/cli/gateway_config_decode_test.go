@@ -45,3 +45,24 @@ func TestLoadGatewayConfigSeparatesMissingFromUndecodable(t *testing.T) {
 	_, err = loadGatewayConfig()
 	assert.ErrorContains(t, err, "decode config")
 }
+
+func TestGatewayConfigErrorsSayHowToRecover(t *testing.T) {
+	f := caNewEnv(t)
+	cfgPath := filepath.Join(f.configDir, "config.json")
+	t.Setenv("KEYLATCH_CONFIG", cfgPath)
+
+	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"version":1}`), 0o600))
+	require.NoError(t, os.Chmod(cfgPath, 0o666))
+	_, err := loadGatewayConfig()
+	assert.ErrorContains(t, err, "chmod 600 "+cfgPath)
+
+	require.NoError(t, os.Chmod(cfgPath, 0o600))
+	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"version":1,"bogus":true}`), 0o600))
+	_, err = loadGatewayConfig()
+	assert.ErrorContains(t, err, "unknown field")
+	assert.ErrorContains(t, err, "remove or correct that field")
+
+	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"version":99}`), 0o600))
+	_, err = loadGatewayConfig()
+	assert.ErrorContains(t, err, "upgrade keylatch")
+}
