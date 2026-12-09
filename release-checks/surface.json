@@ -1366,6 +1366,17 @@
       ]
     },
     {
+      "path": "keylatch setup github",
+      "hidden": false,
+      "test": "internal/cli:TestSetupAgents_NonInteractive",
+      "flags": [
+        {
+          "name": "--org",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        }
+      ]
+    },
+    {
       "path": "keylatch setup vault",
       "hidden": false,
       "test": "internal/cli:TestSetupVault_NonInteractive",

@@ -140,3 +140,13 @@ func TestBudgetNeedsARowPerPath(t *testing.T) {
 		t.Fatalf("over = %v", over)
 	}
 }
+
+func TestGitHubAsksNothingAndNeedsTwoPresses(t *testing.T) {
+	r, ok := loadBudget(t)[PathGitHub]
+	if !ok {
+		t.Fatal("no budget row for github")
+	}
+	if r.Decisions != 0 || r.BrowserPresses != 2 || len(r.HiddenPastes) != 0 {
+		t.Fatalf("github row = %+v", r)
+	}
+}

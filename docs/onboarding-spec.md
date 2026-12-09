@@ -141,6 +141,13 @@ A build without the list, such as a development build, does not suggest the desk
 | docker_token_missing | No gateway token was issued for the agents in other containers. | docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; |
 | docker_unhealthy | The gateway in the container is not healthy. | docker compose logs keylatch |
 | gateway_not_running | The gateway is not running. | keylatch gateway up |
+| github_failed | GitHub did not complete the connection, so nothing was saved. | keylatch setup github |
+| github_no_access | GitHub gave access to no repository. | keylatch setup github |
+| github_no_repos | The GitHub App has no repository to use. Choose at least one when you install it. | keylatch setup github |
+| github_not_approved | The new GitHub App was not saved because it was not approved. | keylatch setup github |
+| github_not_connected | GitHub is not connected. | keylatch setup github |
+| github_not_installed | The GitHub App was created but not installed on a repository in time, so nothing was saved. | keylatch setup github |
+| github_timeout | GitHub did not answer within ten minutes, so nothing was saved. | keylatch setup github |
 | input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
 | key_required | Paste the provider's key to connect it. | keylatch connection add &lt;provider&gt; |
 | keychain_unavailable | The OS keychain is locked or not available. On macOS, unlock the login keychain in Keychain Access; on Linux, start a keyring such as GNOME Keyring or KWallet. Otherwise choose 1Password or Bitwarden. | keylatch setup vault |

@@ -23,6 +23,10 @@ const (
 	PathDesktop Path = "desktop"
 )
 
+// PathGitHub names the plan of connecting GitHub. It is not an install path
+// and is not in Paths.
+const PathGitHub Path = "github"
+
 // Paths returns the install paths.
 func Paths() []Path { return []Path{PathCLI, PathDocker, PathDesktop} }
 

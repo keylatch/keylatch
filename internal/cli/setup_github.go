@@ -1,0 +1,369 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/broker/strategies"
+	"github.com/keylatch/keylatch/internal/connections"
+	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/githubapp"
+	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/mintsession"
+	"github.com/keylatch/keylatch/internal/onboarding"
+	"github.com/keylatch/keylatch/internal/presence"
+	"github.com/keylatch/keylatch/internal/registry"
+)
+
+const (
+	githubConnection = "github-app"
+	githubNamespace  = "default"
+	// githubGuide is where the steps for a computer without a browser are.
+	githubGuide = "https://keylatch.dev/docs/guides/vm-github-access"
+	// connectedLine stands for the success line, which names the account and
+	// the repository count and is only known once the repositories were tried.
+	connectedLine = "\x00connected"
+	// maxSummaryRepos is how many repositories the approval text names.
+	maxSummaryRepos = 10
+)
+
+// githubBrowserAvailable reports whether a browser can open on this computer.
+// Replaced in tests.
+var githubBrowserAvailable = func() bool {
+	switch runtime.GOOS {
+	case "darwin", "windows":
+		return true
+	}
+	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return false
+	}
+	_, err := exec.LookPath("xdg-open")
+	return err == nil
+}
+
+func newSetupGitHubCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "github",
+		Short: "Connect a GitHub App for your repositories",
+		Long: `Connect GitHub once. Your browser opens on GitHub, where you press "Create GitHub
+App" and then choose the repositories your agents may use. Keylatch keeps the
+App's private key in your vault; it is never written to a file, printed or put
+in a command.
+
+The App is yours and asks for the least it needs: read and write on contents
+and pull requests, read on metadata, nothing else, and no webhook. Each
+repository is tried with a short-lived token that is revoked at once.
+
+An App that belongs to your own account can be installed on your own account
+only. For repositories of an organization, run this as an organization owner
+with --org so the organization owns the App.
+
+Run it yourself in a terminal on a computer with a web browser. If GitHub is
+already connected, nothing is replaced.`,
+		Example: `  keylatch setup github
+  keylatch setup github --org acme`,
+		Args: cobra.NoArgs,
+		RunE: runSetupGitHub,
+	}
+	cmd.Flags().String("org", "", "create the App under this GitHub organization (you must be an owner)")
+	return cmd
+}
+
+func runSetupGitHub(c *cobra.Command, _ []string) error {
+	if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
+		RecordPresenceRefusal(c.Context(), presence.ActionBindingChange)
+		return withExitCode(exitcode.SecurityBlock, onboarding.ErrAgentSession.With(errors.New(setupSecurityBlockMessage(llmcontext.DefaultLookup))))
+	}
+	if err := requireInteractiveTerminal("setup github", "github_setup_terminal"); err != nil {
+		return err
+	}
+	org, _ := c.Flags().GetString("org")
+	if org != "" && !githubapp.ValidOrg(org) {
+		return NewUsageError("--org %q is not a GitHub organization name", org)
+	}
+	out := c.OutOrStdout()
+	if !githubBrowserAvailable() {
+		fmt.Fprintf(out, "Run this on a computer with a web browser.\nOr follow the steps in %s\n", githubGuide)
+		return reported(exitcode.UserError, nil)
+	}
+	g := &githubSetup{
+		out:   out,
+		store: newDispatchedStore(loadCLIConfig(c), llmcontext.DefaultLookup),
+		cfg:   githubapp.Config{Org: org},
+		approve: func(ctx context.Context, summary string) error {
+			proof, err := requirePresence(ctx, presence.ActionBindingChange, "%s", summary)
+			if err != nil {
+				return err
+			}
+			if !proof.Covers(presence.ActionBindingChange, summary) {
+				return NewSecurityBlock("the approval does not cover this connection")
+			}
+			return nil
+		},
+		open: func(u string) (func(), error) { return openBrowser(u) },
+	}
+	return g.run(c.Context())
+}
+
+// githubSetup is the plan of `setup github` and what it needs from outside.
+type githubSetup struct {
+	out     io.Writer
+	store   connections.Store
+	cfg     githubapp.Config
+	approve func(ctx context.Context, summary string) error
+	open    func(startURL string) (cleanup func(), err error)
+
+	screen *githubScreen
+}
+
+// githubScreen prints the progress lines. The engine's own failure is held
+// back so the closing text can come first.
+type githubScreen struct {
+	out       io.Writer
+	connected string
+	failure   string
+}
+
+func (s *githubScreen) Progress(m onboarding.Mark, line string) {
+	switch {
+	case m == onboarding.MarkWorking || line == "":
+	case m == onboarding.MarkFailed:
+		s.failure = line
+	case line == connectedLine:
+		if s.connected == "" {
+			s.connected = "GitHub is connected"
+		}
+		fmt.Fprintf(s.out, "  %s  %s\n", m, s.connected)
+	default:
+		fmt.Fprintf(s.out, "  %s  %s\n", m, line)
+	}
+}
+
+// problem prints a line that does not stop the run.
+func (s *githubScreen) problem(line string) {
+	fmt.Fprintf(s.out, "  %s  %s\n", onboarding.MarkFailed, line)
+}
+
+func (s *githubScreen) Ask(context.Context, string, []string) (string, error) {
+	return "", onboarding.ErrInputRequired
+}
+
+func (s *githubScreen) Secret(context.Context, string) (string, error) {
+	return "", onboarding.ErrInputRequired
+}
+
+func (g *githubSetup) plan() onboarding.Plan {
+	return onboarding.Plan{
+		Path: onboarding.PathGitHub,
+		Checks: []onboarding.Check{{
+			ID:   "github-connection",
+			Test: g.stored,
+			Fix:  g.connect,
+		}},
+		Prove: []onboarding.Check{{
+			ID:   "github-repositories",
+			OK:   connectedLine,
+			Test: g.prove,
+		}},
+	}
+}
+
+func (g *githubSetup) run(ctx context.Context) error {
+	g.screen = &githubScreen{out: g.out}
+	fmt.Fprintln(g.out)
+	out := onboarding.Run(ctx, g.plan(), g.screen)
+	switch out.State {
+	case onboarding.StateFinished:
+		fmt.Fprint(g.out, "\nFinished.\n")
+		return nil
+	case onboarding.StateSaved:
+		fmt.Fprint(g.out, "Saved, not tested yet.\n")
+	}
+	fmt.Fprintf(g.out, "  %s  %s\nNext: %s\n", onboarding.MarkFailed, out.Failed.Message, out.Failed.Next)
+	code := exitcode.OperationFailed
+	if errors.Is(out.Failed, onboarding.ErrCancelled) {
+		code = exitcode.UserError
+	}
+	return reported(code, nil)
+}
+
+func (g *githubSetup) template() (registry.ConnectionTemplate, error) {
+	tmpl, err := registry.Get(githubConnection)
+	if err != nil {
+		return tmpl, onboarding.ErrProviderUnknown.With(err)
+	}
+	return tmpl, nil
+}
+
+func (g *githubSetup) apiBase() string {
+	if g.cfg.APIBase == "" {
+		return strategies.DefaultGitHubAPIBase
+	}
+	return g.cfg.APIBase
+}
+
+// stored passes when a github-app connection exists. It never looks at what
+// is in it, so a connection that is already there is kept as it is.
+func (g *githubSetup) stored(ctx context.Context) error {
+	if _, err := connections.Load(ctx, githubNamespace, githubConnection, g.store); err != nil {
+		if errors.Is(err, backend.ErrNotFound) {
+			return onboarding.ErrGitHubNotConnected
+		}
+		return onboarding.ErrVaultLocked.With(err)
+	}
+	return nil
+}
+
+func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) error {
+	if _, err := g.template(); err != nil {
+		return err
+	}
+	// Do not make an App the vault cannot take: settle the vault first.
+	if err := g.stored(ctx); !errors.Is(err, onboarding.ErrGitHubNotConnected) {
+		return err
+	}
+	fmt.Fprint(g.out, "Your browser will open. On GitHub:\n"+
+		"  1. Press \"Create GitHub App\".\n"+
+		"  2. Choose the repositories your agents may use, then press \"Install\".\n\n"+
+		"Waiting for GitHub...\n")
+
+	cfg := g.cfg
+	var cleanup func()
+	cfg.Open = func(u string) error {
+		var err error
+		cleanup, err = g.open(u)
+		return err
+	}
+	cfg.ShowURL = func(u string) { fmt.Fprintf(g.out, "If it does not open, go to:\n  %s\n", u) }
+	res, err := githubapp.Create(ctx, cfg)
+	if cleanup != nil {
+		cleanup()
+	}
+	if err != nil {
+		return githubError(err)
+	}
+	defer res.Zero()
+
+	for _, p := range res.Skipped {
+		g.screen.problem(p.Repo + ": " + p.Reason)
+	}
+	if err := g.approve(ctx, githubApprovalSummary(res)); err != nil {
+		return onboarding.ErrGitHubNotApproved.With(err)
+	}
+
+	fields := map[string][]byte{"app_id": []byte(res.AppID), "private_key": res.Key}
+	for _, in := range res.Installations {
+		fields["installation_"+in.Owner] = []byte(fmt.Sprint(in.ID))
+	}
+	_, err = connections.Connect(ctx, githubConnection, connections.ConnectOptions{
+		Namespace:      githubNamespace,
+		NonInteractive: true,
+		Fields:         fields,
+	}, g.store)
+	if err != nil {
+		if errors.Is(err, connections.ErrConnectionExists) {
+			return onboarding.ErrConnectReplace
+		}
+		_ = connections.Delete(ctx, githubConnection, "", githubNamespace, g.store)
+		return onboarding.ErrConnectVerifyFailed.With(err)
+	}
+	return nil
+}
+
+// githubApprovalSummary is what the person approves: the App and where it reaches.
+func githubApprovalSummary(res *githubapp.Result) string {
+	var repos []string
+	for _, in := range res.Installations {
+		repos = append(repos, in.Repos...)
+	}
+	shown := repos
+	if len(shown) > maxSummaryRepos {
+		shown = shown[:maxSummaryRepos]
+	}
+	s := fmt.Sprintf("Save the GitHub App %q (App ID %s) as the connection %s, with its private key, for %s", res.Slug, res.AppID, githubConnection, strings.Join(shown, ", "))
+	if len(repos) > len(shown) {
+		s += fmt.Sprintf(" and %d more", len(repos)-len(shown))
+	}
+	return s
+}
+
+func githubError(err error) error {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return onboarding.ErrCancelled
+	case errors.Is(err, githubapp.ErrTimeout):
+		return onboarding.ErrGitHubTimeout
+	case errors.Is(err, githubapp.ErrNotInstalled):
+		return onboarding.ErrGitHubNotInstalled
+	case errors.Is(err, githubapp.ErrNoRepositories):
+		return onboarding.ErrGitHubNoRepos
+	}
+	return onboarding.ErrGitHubFailed.With(err)
+}
+
+// owners returns the accounts the stored connection is installed on.
+func (g *githubSetup) owners(ctx context.Context, category string) ([]string, error) {
+	prefix := connections.ConfigFieldPath(githubNamespace, category, githubConnection, "installation_")
+	entries, err := g.store.List(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	var owners []string
+	for _, e := range entries {
+		if owner, ok := strings.CutPrefix(e.Path, prefix); ok && owner != "" {
+			owners = append(owners, owner)
+		}
+	}
+	slices.Sort(owners)
+	return owners, nil
+}
+
+// prove tries every repository of every account through the stored
+// connection, the way the gateway will, and reports the ones that fail.
+func (g *githubSetup) prove(ctx context.Context) error {
+	tmpl, err := g.template()
+	if err != nil {
+		return err
+	}
+	owners, err := g.owners(ctx, tmpl.Category)
+	if err != nil {
+		return onboarding.ErrConnectRetry.With(err)
+	}
+	if len(owners) == 0 {
+		return onboarding.ErrGitHubNotConnected
+	}
+	total := 0
+	for _, owner := range owners {
+		s, err := mintsession.LoadGitHubApp(ctx, g.store, githubNamespace, tmpl.Category, githubConnection, owner+"/", g.apiBase())
+		if err != nil {
+			return onboarding.ErrConnectRetry.With(err)
+		}
+		rep, err := githubapp.Inspect(ctx, s, githubapp.API{Base: g.apiBase(), HTTP: g.cfg.HTTP})
+		if err != nil {
+			return onboarding.ErrConnectRetry.With(err)
+		}
+		for _, p := range rep.Bad {
+			g.screen.problem(p.Repo + ": " + p.Reason)
+		}
+		total += len(rep.Good)
+	}
+	if total == 0 {
+		return onboarding.ErrGitHubNoAccess
+	}
+	noun := "repositories"
+	if total == 1 {
+		noun = "repository"
+	}
+	g.screen.connected = fmt.Sprintf("Connected as %s, %d %s", strings.Join(owners, ", "), total, noun)
+	return nil
+}

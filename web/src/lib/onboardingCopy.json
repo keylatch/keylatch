@@ -368,6 +368,41 @@
       "next": "keylatch gateway up"
     },
     {
+      "code": "github_failed",
+      "message": "GitHub did not complete the connection, so nothing was saved.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_no_access",
+      "message": "GitHub gave access to no repository.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_no_repos",
+      "message": "The GitHub App has no repository to use. Choose at least one when you install it.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_not_approved",
+      "message": "The new GitHub App was not saved because it was not approved.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_not_connected",
+      "message": "GitHub is not connected.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_not_installed",
+      "message": "The GitHub App was created but not installed on a repository in time, so nothing was saved.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_timeout",
+      "message": "GitHub did not answer within ten minutes, so nothing was saved.",
+      "next": "keylatch setup github"
+    },
+    {
       "code": "input_required",
       "message": "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.",
       "next": "keylatch setup --vault keychain --yes"

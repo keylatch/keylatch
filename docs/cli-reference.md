@@ -1791,6 +1791,7 @@ keylatch setup --vault keychain --connect openrouter --from-env --agents claude-
 keylatch setup vault bitwarden
 keylatch setup agent claude-code
 keylatch setup broker
+keylatch setup github
 keylatch setup ci --provider github-actions
 ```
 
@@ -1920,6 +1921,43 @@ Examples:
 ```
 keylatch setup ci --write
 keylatch setup ci --provider github-actions --audience keylatch
+```
+
+#### `keylatch setup github`
+
+Connect a GitHub App for your repositories.
+
+```
+keylatch setup github [flags]
+```
+
+```text
+Connect GitHub once. Your browser opens on GitHub, where you press "Create GitHub
+App" and then choose the repositories your agents may use. Keylatch keeps the
+App's private key in your vault; it is never written to a file, printed or put
+in a command.
+
+The App is yours and asks for the least it needs: read and write on contents
+and pull requests, read on metadata, nothing else, and no webhook. Each
+repository is tried with a short-lived token that is revoked at once.
+
+An App that belongs to your own account can be installed on your own account
+only. For repositories of an organization, run this as an organization owner
+with --org so the organization owns the App.
+
+Run it yourself in a terminal on a computer with a web browser. If GitHub is
+already connected, nothing is replaced.
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--org` |  | create the App under this GitHub organization (you must be an owner) |
+
+Examples:
+
+```
+keylatch setup github
+keylatch setup github --org acme
 ```
 
 #### `keylatch setup vault`

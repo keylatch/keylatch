@@ -22,9 +22,9 @@ import (
 )
 
 // The command surface is fixed: ten commands and help, five hidden plumbing
-// commands, 60 visible commands in all. The numbers are pinned on purpose: a
+// commands, 61 visible commands in all. The numbers are pinned on purpose: a
 // new command has to be argued for, not slipped in.
-const visibleCommandTotal = 60
+const visibleCommandTotal = 61
 
 var topLevelCommands = []string{"audit", "broker", "config", "connection", "doctor", "gateway", "help", "policy", "run", "setup", "ui"}
 
@@ -46,7 +46,7 @@ var visiblePaths = []string{
 	"gateway status", "gateway token", "gateway token create", "gateway token list",
 	"gateway token revoke", "gateway up", "help", "policy", "policy allow", "policy approvals",
 	"policy check", "policy deny", "policy explain", "policy list", "run", "setup", "setup agent",
-	"setup broker", "setup ci", "setup vault", "ui",
+	"setup broker", "setup ci", "setup github", "setup vault", "ui",
 }
 
 // hiddenPaths is every hidden command path at every level, exactly.

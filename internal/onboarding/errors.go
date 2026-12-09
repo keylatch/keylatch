@@ -107,6 +107,13 @@ var (
 	ErrConnectRetry        = newError("connect_retry", "The key was saved, but the provider could not be reached to check it. Check it again in a moment.", "keylatch doctor")
 	ErrAdminRequired       = newError("admin_required", "This change needs an admin session. Run setup yourself in a terminal instead.", "keylatch setup")
 	ErrCancelled           = newError("cancelled", "Setup was stopped before it finished.", "keylatch setup")
+	ErrGitHubNotConnected  = newError("github_not_connected", "GitHub is not connected.", "keylatch setup github")
+	ErrGitHubTimeout       = newError("github_timeout", "GitHub did not answer within ten minutes, so nothing was saved.", "keylatch setup github")
+	ErrGitHubNotInstalled  = newError("github_not_installed", "The GitHub App was created but not installed on a repository in time, so nothing was saved.", "keylatch setup github")
+	ErrGitHubNoRepos       = newError("github_no_repos", "The GitHub App has no repository to use. Choose at least one when you install it.", "keylatch setup github")
+	ErrGitHubFailed        = newError("github_failed", "GitHub did not complete the connection, so nothing was saved.", "keylatch setup github")
+	ErrGitHubNotApproved   = newError("github_not_approved", "The new GitHub App was not saved because it was not approved.", "keylatch setup github")
+	ErrGitHubNoAccess      = newError("github_no_access", "GitHub gave access to no repository.", "keylatch setup github")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -124,6 +131,8 @@ func Catalogue() []*NextStepError {
 		ErrVaultAlreadySet, ErrConnectReplace, ErrConnectRetry,
 		ErrAgentSession, ErrSetupFlag, ErrConfigUnreadable, ErrVaultSetupFailed,
 		ErrConnectKeyMissing, ErrVaultChangeBlocked, ErrVaultChangeForce,
+		ErrGitHubNotConnected, ErrGitHubTimeout, ErrGitHubNotInstalled, ErrGitHubNoRepos,
+		ErrGitHubFailed, ErrGitHubNotApproved, ErrGitHubNoAccess,
 	}
 	out := make([]*NextStepError, len(all))
 	for i, e := range all {
