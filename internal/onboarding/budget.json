@@ -13,6 +13,13 @@
       "file_edits": 0,
       "browser_presses": 2,
       "hidden_pastes": {}
+    },
+    "sbx": {
+      "commands": 1,
+      "decisions": 2,
+      "file_edits": 0,
+      "browser_presses": 0,
+      "hidden_pastes": {}
     }
   }
 }

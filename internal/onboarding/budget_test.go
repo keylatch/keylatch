@@ -150,3 +150,13 @@ func TestGitHubAsksNothingAndNeedsTwoPresses(t *testing.T) {
 		t.Fatalf("github row = %+v", r)
 	}
 }
+
+func TestSandboxAsksTheRepositoryAndOneApproval(t *testing.T) {
+	r, ok := loadBudget(t)[PathSBX]
+	if !ok {
+		t.Fatal("no budget row for sbx")
+	}
+	if r.Decisions != 2 || r.BrowserPresses != 0 || len(r.HiddenPastes) != 0 {
+		t.Fatalf("sbx row = %+v", r)
+	}
+}

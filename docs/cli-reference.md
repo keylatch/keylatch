@@ -1960,6 +1960,40 @@ keylatch setup github
 keylatch setup github --org acme
 ```
 
+#### `keylatch setup sbx`
+
+Give a Docker Sandbox a GitHub pass for one repository.
+
+```
+keylatch setup sbx <sandbox>
+```
+
+```text
+Give a Docker Sandbox (sbx) access to one GitHub repository without the agent in
+the sandbox ever seeing a token. You choose the repository and approve once.
+Keylatch then registers a helper with Docker Sandboxes. Every time the sandbox
+needs GitHub, Docker Sandboxes runs the helper on this computer, the helper
+asks the Keylatch gateway for a one-hour token for that repository only, and
+Docker Sandboxes puts it into the sandbox's GitHub requests itself.
+
+What this does not give you: Keylatch cannot check or record each request the
+sandbox makes with the token, because Docker Sandboxes sends them. A program
+that runs as you on this computer may be able to run the helper and get a
+token for the same repository. The helper refuses an AI agent session, but
+that is not a boundary against a program that hides what it is.
+
+The sandbox keeps a pass for an hour without use. If it was unused longer, the
+helper prints nothing and says to run this command again. GitHub must be
+connected first; this command starts that when it is not. The gateway must be
+running with its GitHub mint connection set. Run it yourself in a terminal.
+```
+
+Examples:
+
+```
+keylatch setup sbx my-sandbox
+```
+
 #### `keylatch setup vault`
 
 Choose, sign in to or switch the credential vault.

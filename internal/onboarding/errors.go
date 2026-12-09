@@ -114,6 +114,15 @@ var (
 	ErrGitHubFailed        = newError("github_failed", "GitHub did not complete the connection, so nothing was saved.", "keylatch setup github")
 	ErrGitHubNotApproved   = newError("github_not_approved", "The new GitHub App was not saved because it was not approved.", "keylatch setup github")
 	ErrGitHubNoAccess      = newError("github_no_access", "GitHub gave access to no repository.", "keylatch setup github")
+	ErrSbxMissing          = newError("sbx_missing", "Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again.", "keylatch setup sbx <sandbox>")
+	ErrSbxNotFound         = newError("sbx_sandbox_not_found", "There is no sandbox with that name.", "keylatch setup sbx <sandbox>")
+	ErrSbxUnsupported      = newError("sbx_unsupported", "Connecting a sandbox is not available on Windows yet.", "keylatch doctor")
+	ErrSbxChoiceInvalid    = newError("sbx_choice_invalid", "That is not one of the numbers shown.", "keylatch setup sbx <sandbox>")
+	ErrSbxNotApproved      = newError("sbx_not_approved", "The GitHub pass was not given because it was not approved.", "keylatch setup sbx <sandbox>")
+	ErrSbxPassMissing      = newError("sbx_pass_missing", "The sandbox has no working GitHub pass.", "keylatch setup sbx <sandbox>")
+	ErrSbxPolicy           = newError("sbx_policy", "The gateway's GitHub policy does not let this repository get a pass.", "keylatch gateway status")
+	ErrSbxRegisterFailed   = newError("sbx_register_failed", "The GitHub pass could not be put in place, so it was removed.", "keylatch setup sbx <sandbox>")
+	ErrSbxNotReached       = newError("sbx_not_reached", "The sandbox could not reach the repository with the pass.", "keylatch setup sbx <sandbox>")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -133,6 +142,8 @@ func Catalogue() []*NextStepError {
 		ErrConnectKeyMissing, ErrVaultChangeBlocked, ErrVaultChangeForce,
 		ErrGitHubNotConnected, ErrGitHubTimeout, ErrGitHubNotInstalled, ErrGitHubNoRepos,
 		ErrGitHubFailed, ErrGitHubNotApproved, ErrGitHubNoAccess,
+		ErrSbxMissing, ErrSbxNotFound, ErrSbxUnsupported, ErrSbxChoiceInvalid, ErrSbxNotApproved,
+		ErrSbxPassMissing, ErrSbxPolicy, ErrSbxRegisterFailed, ErrSbxNotReached,
 	}
 	out := make([]*NextStepError, len(all))
 	for i, e := range all {

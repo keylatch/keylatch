@@ -59,6 +59,7 @@
     "keylatch setup agent": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings",
     "keylatch setup broker": "internal/cli:TestSetupBroker_PromptDefaultsToYesOnEveryOS",
     "keylatch setup ci": "internal/cli:TestSetupCIWritesTheWorkflowAndTheSkeletonIntoTheWorkingDirectory",
+    "keylatch setup sbx": "internal/cli:TestSetupSBXGivesOneRepositoryAndProvesIt",
     "keylatch setup vault": "internal/cli:TestSetupVault_NonInteractive",
     "keylatch ui": "internal/cli:TestUICmd_Flags"
   },

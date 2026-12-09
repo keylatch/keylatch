@@ -154,6 +154,15 @@ A build without the list, such as a development build, does not suggest the desk
 | no_agents | No agent was found on this machine. | keylatch setup agent &lt;name&gt; |
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
 | request_invalid | The app sent a request that could not be read. Restart the app and try again. | keylatch doctor |
+| sbx_choice_invalid | That is not one of the numbers shown. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_missing | Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_not_approved | The GitHub pass was not given because it was not approved. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_not_reached | The sandbox could not reach the repository with the pass. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_pass_missing | The sandbox has no working GitHub pass. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_policy | The gateway's GitHub policy does not let this repository get a pass. | keylatch gateway status |
+| sbx_register_failed | The GitHub pass could not be put in place, so it was removed. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_sandbox_not_found | There is no sandbox with that name. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_unsupported | Connecting a sandbox is not available on Windows yet. | keylatch doctor |
 | setup_flag | A setup option is not valid here. | keylatch setup |
 | try_busy | A test request is already running. Wait for it to finish. | keylatch doctor |
 | try_failed | The test request failed. | keylatch doctor |

@@ -96,23 +96,29 @@ func runSetupGitHub(c *cobra.Command, _ []string) error {
 		fmt.Fprintf(out, "Run this on a computer with a web browser.\nOr follow the steps in %s\n", githubGuide)
 		return reported(exitcode.UserError, nil)
 	}
-	g := &githubSetup{
-		out:   out,
-		store: newDispatchedStore(loadCLIConfig(c), llmcontext.DefaultLookup),
-		cfg:   githubapp.Config{Org: org},
-		approve: func(ctx context.Context, summary string) error {
-			proof, err := requirePresence(ctx, presence.ActionBindingChange, "%s", summary)
-			if err != nil {
-				return err
-			}
-			if !proof.Covers(presence.ActionBindingChange, summary) {
-				return NewSecurityBlock("the approval does not cover this connection")
-			}
-			return nil
-		},
-		open: func(u string) (func(), error) { return openBrowser(u) },
+	return newGitHubSetup(c, out, githubapp.Config{Org: org}).run(c.Context())
+}
+
+// newGitHubSetup is the plan of `setup github` wired to the terminal.
+func newGitHubSetup(c *cobra.Command, out io.Writer, cfg githubapp.Config) *githubSetup {
+	return &githubSetup{
+		out:     out,
+		store:   newDispatchedStore(loadCLIConfig(c), llmcontext.DefaultLookup),
+		cfg:     cfg,
+		approve: approveGitHubApp,
+		open:    func(u string) (func(), error) { return openBrowser(u) },
 	}
-	return g.run(c.Context())
+}
+
+func approveGitHubApp(ctx context.Context, summary string) error {
+	proof, err := requirePresence(ctx, presence.ActionBindingChange, "%s", summary)
+	if err != nil {
+		return err
+	}
+	if !proof.Covers(presence.ActionBindingChange, summary) {
+		return NewSecurityBlock("the approval does not cover this connection")
+	}
+	return nil
 }
 
 // githubSetup is the plan of `setup github` and what it needs from outside.

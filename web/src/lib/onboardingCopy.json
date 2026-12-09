@@ -433,6 +433,51 @@
       "next": "keylatch doctor"
     },
     {
+      "code": "sbx_choice_invalid",
+      "message": "That is not one of the numbers shown.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_missing",
+      "message": "Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_not_approved",
+      "message": "The GitHub pass was not given because it was not approved.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_not_reached",
+      "message": "The sandbox could not reach the repository with the pass.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_pass_missing",
+      "message": "The sandbox has no working GitHub pass.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_policy",
+      "message": "The gateway's GitHub policy does not let this repository get a pass.",
+      "next": "keylatch gateway status"
+    },
+    {
+      "code": "sbx_register_failed",
+      "message": "The GitHub pass could not be put in place, so it was removed.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_sandbox_not_found",
+      "message": "There is no sandbox with that name.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_unsupported",
+      "message": "Connecting a sandbox is not available on Windows yet.",
+      "next": "keylatch doctor"
+    },
+    {
       "code": "setup_flag",
       "message": "A setup option is not valid here.",
       "next": "keylatch setup"

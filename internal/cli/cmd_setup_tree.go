@@ -16,7 +16,7 @@ import (
 // made of, each of which can be run alone.
 func newSetupTreeCmd() *cobra.Command {
 	cmd := newSetupCmd()
-	cmd.AddCommand(newSetupVaultCmd(), newSetupAgentCmd(), newSetupBrokerCmd(), newSetupGitHubCmd(), newSetupCICmd())
+	cmd.AddCommand(newSetupVaultCmd(), newSetupAgentCmd(), newSetupBrokerCmd(), newSetupGitHubCmd(), newSetupSBXCmd(), newSetupCICmd())
 	run := cmd.RunE
 	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if err := run(c, args); err != nil {
