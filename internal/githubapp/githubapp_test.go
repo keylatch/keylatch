@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -311,7 +312,7 @@ func TestStateIsOneUseAndMustMatch(t *testing.T) {
 	}
 }
 
-func TestStartPageNeedsItsKeyAndServesOnce(t *testing.T) {
+func TestStartPageNeedsItsKeyAndMayLoadTwice(t *testing.T) {
 	s, _ := testServer(t)
 	if w := visit(s, "GET", "/start", s.addr, nil); w.Code != http.StatusForbidden {
 		t.Fatalf("no key got %d", w.Code)
@@ -330,8 +331,9 @@ func TestStartPageNeedsItsKeyAndServesOnce(t *testing.T) {
 	if w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("headers")
 	}
-	if w := visit(s, "GET", "/start?k=the-key", s.addr, nil); w.Code != http.StatusForbidden {
-		t.Fatalf("second visit got %d", w.Code)
+	again := visit(s, "GET", "/start?k=the-key", s.addr, nil)
+	if again.Code != 200 || again.Header().Get("Content-Security-Policy") != w.Header().Get("Content-Security-Policy") {
+		t.Fatalf("second visit got %d", again.Code)
 	}
 }
 
@@ -568,5 +570,22 @@ func TestResultCarriesTheNameAskedFor(t *testing.T) {
 	defer res.Zero()
 	if !strings.HasPrefix(res.AskedName, "Keylatch ") || res.AskedName == res.Name {
 		t.Fatalf("asked %q, got %q", res.AskedName, res.Name)
+	}
+}
+
+func TestAddressIsShownAgainWhenNothingComesBack(t *testing.T) {
+	f := githubapptest.New(t)
+	f.NoCallback = true
+	var mu sync.Mutex
+	var shown []string
+	c := cfg(f)
+	c.Timeout = 400 * time.Millisecond
+	c.HintAfter = 100 * time.Millisecond
+	c.ShowURL = func(u string) { mu.Lock(); shown = append(shown, u); mu.Unlock() }
+	_, _ = Create(context.Background(), c)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(shown) != 1 || !strings.HasPrefix(shown[0], "http://127.0.0.1:") {
+		t.Fatalf("shown %v", shown)
 	}
 }

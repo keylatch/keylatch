@@ -282,7 +282,13 @@ func (f *Fake) Open(startURL string) error {
 }
 
 func (f *Fake) browse(startURL string) {
-	defer close(f.Done)
+	defer func() {
+		select {
+		case <-f.Done:
+		default:
+			close(f.Done)
+		}
+	}()
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := noFollow.Get(startURL)
 	if err != nil {

@@ -194,9 +194,12 @@ func TestSetupGitHubDeclinedApprovalSavesNothing(t *testing.T) {
 func TestSetupGitHubReportsABadRepositoryAndKeepsGoing(t *testing.T) {
 	r := newGitHubRig(t, "octo/app", "octo/broken", "octo/tools")
 	r.fake.Bad["octo/broken"] = true
-	require.NoError(t, r.g.run(context.Background()))
+	err := r.g.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
 	out := r.out.String()
-	assert.Contains(t, out, "  !!  octo/broken: GitHub did not give access.\n  ok  Connected as octo, 2 repositories\n")
+	assert.Contains(t, out, "  !!  octo/broken: GitHub did not give access.\n")
+	assert.NotContains(t, out, "Finished")
+	assert.Contains(t, out, "Saved, but not everything works.\n  !!  2 of 3 repositories work. Choose which repositories the App may use at "+r.fake.URL+"/settings/installations.\nNext: keylatch setup github --replace\n")
 }
 
 func TestSetupGitHubNothingChosenIsReported(t *testing.T) {
@@ -224,7 +227,8 @@ func TestSetupGitHubTellsWhenTheTestFailed(t *testing.T) {
 	r.fake.Bad["octo/tools"] = true
 	err := r.g.run(context.Background())
 	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
-	assert.Contains(t, r.out.String(), "Saved, not tested yet.\n  !!  GitHub gave access to no repository.\nNext: keylatch setup github\n")
+	assert.Contains(t, r.out.String(), "Saved, not tested yet.\n  !!  GitHub gave access to no repository.")
+	assert.Contains(t, r.out.String(), "Next: keylatch setup github --replace\n")
 	assert.Contains(t, r.vault.m, "default/code-hosting/github-app/meta")
 }
 
@@ -404,4 +408,48 @@ func TestSetupGitHubApprovalShowsBothNamesAndCapsLengths(t *testing.T) {
 	assert.Contains(t, a, "Keylatch asked for")
 	assert.NotContains(t, a, strings.Repeat("N", 70))
 	assert.Contains(t, a, strings.Repeat("N", 60)+"...")
+}
+
+func TestSetupGitHubReplaceNeedsApprovalAndKeepsTheOldOneUntilThen(t *testing.T) {
+	r := newGitHubRig(t)
+	require.NoError(t, r.g.run(context.Background()))
+	old := string(r.vault.m["default/code-hosting/github-app/private_key"])
+	r.g.replace, r.g.replaced, r.g.hadOld = true, false, false
+	r.fake.Installs = nil
+	r.g.approve = func(context.Context, string) error { return errors.New("no") }
+	_ = r.g.run(context.Background())
+	assert.Equal(t, old, string(r.vault.m["default/code-hosting/github-app/private_key"]))
+	assert.Contains(t, r.out.String(), "Next: keylatch setup github")
+}
+
+func TestSetupGitHubReplaceStoresTheNewConnection(t *testing.T) {
+	r := newGitHubRig(t)
+	require.NoError(t, r.g.run(context.Background()))
+	r.fake.Installs = nil
+	r.out.Reset()
+	r.asked = nil
+	r.g.replace, r.g.replaced, r.g.hadOld = true, false, false
+	r.fake.Installs = nil
+	require.NoError(t, r.g.run(context.Background()))
+	require.Len(t, r.asked, 1)
+	assert.True(t, strings.HasPrefix(r.asked[0], "Replace the stored GitHub connection. "))
+	assert.Contains(t, r.out.String(), "Connected as octo, 2 repositories")
+	assert.Contains(t, r.vault.m, "default/code-hosting/github-app/meta")
+}
+
+func TestSetupGitHubOrgWithAStoredConnectionStops(t *testing.T) {
+	r := newGitHubRig(t)
+	require.NoError(t, r.g.run(context.Background()))
+	posts := countRequests(r.fake, "POST /settings/apps/new")
+	r.out.Reset()
+	r.g.cfg.Org = "acme"
+	err := r.g.run(context.Background())
+	assert.Equal(t, exitcode.UserError, githubExit(err))
+	assert.Equal(t, "  !!  GitHub is already connected as octo, so --org acme was not used.\nNext: keylatch setup github --org acme --replace\n", r.out.String())
+	assert.Equal(t, posts, countRequests(r.fake, "POST /settings/apps/new"))
+}
+
+func TestSetupGitHubHasNoBrowserOverSSH(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "10.0.0.1 22 10.0.0.2 22")
+	assert.False(t, githubBrowserAvailable())
 }

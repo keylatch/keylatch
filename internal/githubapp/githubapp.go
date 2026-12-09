@@ -81,8 +81,12 @@ type Config struct {
 	PollEvery time.Duration
 	// Open sends the person's browser to the address. ShowURL is called with
 	// the address when Open is missing or fails.
-	Open    func(startURL string) error
-	ShowURL func(startURL string)
+	Open func(startURL string) error
+	// ShowURL is called with the address when Open is missing or fails, and
+	// again once HintAfter has passed with no answer from GitHub, so a closed
+	// tab can be reopened.
+	ShowURL   func(startURL string)
+	HintAfter time.Duration
 }
 
 // Installation is one account the App is installed on, with the repositories
@@ -248,6 +252,15 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		if cfg.ShowURL != nil {
 			cfg.ShowURL(start)
 		}
+	}
+
+	if cfg.ShowURL != nil {
+		hint := cfg.HintAfter
+		if hint <= 0 {
+			hint = 45 * time.Second
+		}
+		t := time.AfterFunc(hint, func() { cfg.ShowURL(start) })
+		defer t.Stop()
 	}
 
 	var a *app
