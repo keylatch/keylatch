@@ -111,3 +111,9 @@ func TestPolkitConfirmPassesNoDetails(t *testing.T) {
 		t.Fatalf("pkcheck arguments = %q, want %q", got, want)
 	}
 }
+
+func TestPolkitPromptDoesNotShowTheSummary(t *testing.T) {
+	if ShowsSummary(&polkit{}) {
+		t.Fatal("polkit counts as a prompt that shows what it approves")
+	}
+}

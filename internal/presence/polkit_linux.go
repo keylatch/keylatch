@@ -50,11 +50,12 @@ func firstExisting(paths []string) string {
 
 func (*polkit) Name() string { return "polkit" }
 
+func (*polkit) HidesSummary() bool { return true }
+
 // Confirm asks polkit to authenticate the user for this process. The start
 // time pins the check to this process even if its PID is reused. polkit takes
 // details only from root and the action's owner, and refuses the whole check
-// otherwise, so the prompt cannot show the summary; the terminal step has
-// already shown it.
+// otherwise, so the prompt cannot show the summary; see ShowsSummary.
 func (p *polkit) Confirm(ctx context.Context, _ Action, _ string) error {
 	start, err := p.start(p.pid)
 	if err != nil {

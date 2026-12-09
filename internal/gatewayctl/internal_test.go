@@ -21,6 +21,11 @@ func (f fakeMethod) Confirm(context.Context, presence.Action, string) error {
 	return f.err
 }
 
+// blindMethod is a prompt that approves without showing what it approves.
+type blindMethod struct{ fakeMethod }
+
+func (blindMethod) HidesSummary() bool { return true }
+
 func noAncestors() []llmcontext.Process { return nil }
 
 func TestPlatformApproverNeedsAPlatformPrompt(t *testing.T) {
@@ -30,6 +35,7 @@ func TestPlatformApproverNeedsAPlatformPrompt(t *testing.T) {
 	}{
 		"no prompt on this system": {nil, ErrPresenceUnavailable},
 		"prompt cannot run here":   {fakeMethod{presence.ErrUnavailable}, ErrPresenceUnavailable},
+		"prompt hides the request": {blindMethod{}, ErrPresenceUnavailable},
 		"person declines":          {fakeMethod{errors.New("cancelled")}, presence.ErrDenied},
 		"person approves":          {fakeMethod{nil}, nil},
 	}
