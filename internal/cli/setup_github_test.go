@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -135,6 +136,9 @@ func TestSetupGitHubConnectsWithoutQuestions(t *testing.T) {
 
 	require.Len(t, r.asked, 1)
 	assert.Contains(t, r.asked[0], "octo/app, octo/tools")
+	for _, want := range []string{`"Keylatch fake"`, `owned by the GitHub account "octo" (User)`, "contents=write, metadata=read, pull_requests=write", "reaches 2 repositories"} {
+		assert.Contains(t, r.asked[0], want)
+	}
 	assert.NotContains(t, r.asked[0], "PRIVATE KEY")
 }
 
@@ -278,4 +282,77 @@ func countRequests(f *githubapptest.Fake, line string) int {
 		}
 	}
 	return n
+}
+
+func TestSetupGitHubApprovalCountsEveryRepository(t *testing.T) {
+	r := newGitHubRig(t, repoList("octo", 12)...)
+	require.NoError(t, r.g.run(context.Background()))
+	assert.Contains(t, r.asked[0], "reaches 12 repositories")
+	assert.Contains(t, r.asked[0], "octo/r09 and 2 more")
+	assert.NotContains(t, r.asked[0], "octo/r10")
+}
+
+func TestSetupGitHubSaysWhereADeclinedAppIs(t *testing.T) {
+	r := newGitHubRig(t)
+	r.g.approve = func(context.Context, string) error { return errors.New("no") }
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.out.String(), `The GitHub App "keylatch-fake" was created and is still on GitHub. Delete it at `+r.fake.URL+`/settings/apps/keylatch-fake if you do not want it.`)
+}
+
+func TestSetupGitHubRefusesAnAppThatIsNotWhatWasAsked(t *testing.T) {
+	r := newGitHubRig(t)
+	r.fake.ConvertPerms = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "administration": "write"}
+	err := r.g.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+	assert.Empty(t, r.asked, "a stranger's App was offered for approval")
+	assert.Empty(t, r.vault.m)
+	assert.Contains(t, r.out.String(), "is still on GitHub")
+}
+
+func TestSetupGitHubSaysHowManyWereNotTested(t *testing.T) {
+	r := newGitHubRig(t, repoList("octo", 130)...)
+	require.NoError(t, r.g.run(context.Background()))
+	assert.Contains(t, r.out.String(), "  !!  30 more repositories of octo were not tested.\n  ok  Connected as octo, 100 repositories\n")
+}
+
+// failingVault fails the write of one field, as a vault can, and may first
+// make a connection the way another process would.
+type failingVault struct {
+	*memVault
+	failOn   string
+	intruder string
+}
+
+func (v *failingVault) Set(ctx context.Context, p string, b []byte, m backend.Meta) error {
+	if strings.HasSuffix(p, v.failOn) {
+		if v.intruder != "" {
+			v.m[v.intruder] = []byte("{}")
+		}
+		return errors.New("vault write failed")
+	}
+	return v.memVault.Set(ctx, p, b, m)
+}
+
+func TestSetupGitHubRollsBackItsOwnPartialWrite(t *testing.T) {
+	r := newGitHubRig(t)
+	r.g.store = &failingVault{memVault: r.vault, failOn: "config/app_id"}
+	err := r.g.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+	assert.Empty(t, r.vault.m)
+}
+
+func TestSetupGitHubRollBackKeepsAConnectionAnotherProcessMade(t *testing.T) {
+	r := newGitHubRig(t)
+	meta := "default/code-hosting/github-app/meta"
+	r.g.store = &failingVault{memVault: r.vault, failOn: "config/app_id", intruder: meta}
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.vault.m, meta)
+}
+
+func repoList(owner string, n int) []string {
+	var out []string
+	for i := range n {
+		out = append(out, fmt.Sprintf("%s/r%02d", owner, i))
+	}
+	return out
 }

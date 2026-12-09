@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/netutil"
+
 	"github.com/keylatch/keylatch/internal/broker/strategies"
 )
 
@@ -26,6 +28,9 @@ const DefaultWebBase = "https://github.com"
 
 // FlowLimit is how long the whole flow may take.
 const FlowLimit = 10 * time.Minute
+
+// maxConns is how many connections the loopback page serves at once.
+const maxConns = 8
 
 const homepage = "https://keylatch.dev"
 
@@ -38,7 +43,19 @@ var (
 	ErrExchange       = errors.New("github did not hand over the app")
 	ErrBadKey         = errors.New("the app's key is not usable")
 	ErrListen         = errors.New("no local address is available")
+	ErrAppMismatch    = errors.New("the app is not what was asked for")
 )
+
+// AppError wraps a failure that came after the App was created, so the App is
+// still on GitHub. SettingsURL is where the person can delete it.
+type AppError struct {
+	Slug        string
+	SettingsURL string
+	Err         error
+}
+
+func (e *AppError) Error() string { return e.Err.Error() }
+func (e *AppError) Unwrap() error { return e.Err }
 
 var (
 	orgRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
@@ -78,8 +95,15 @@ type Installation struct {
 
 // Result is the new App. It holds the private key: pass Key on, then Zero it.
 type Result struct {
-	AppID         string
-	Slug          string
+	AppID string
+	Slug  string
+	// Name, Owner and Permissions are what GitHub says about the new App.
+	Name        string
+	Owner       string
+	OwnerType   string
+	Permissions map[string]string
+	// SettingsURL is where the App can be deleted.
+	SettingsURL   string
 	Key           []byte
 	Installations []Installation
 	// Skipped are accounts that were left out, with a sentence that is safe to
@@ -98,6 +122,15 @@ func (c Config) web() string {
 }
 
 func (c Config) api() API { return API{Base: c.APIBase, HTTP: c.HTTP} }
+
+// settingsURL is the page of the App's settings, in the organization's pages
+// when an organization owns it.
+func (c Config) settingsURL(a *app) string {
+	if a.ownerType == "Organization" && ValidOrg(a.owner) {
+		return c.web() + "/organizations/" + a.owner + "/settings/apps/" + a.slug
+	}
+	return c.web() + "/settings/apps/" + a.slug
+}
 
 func (c Config) manifestPage() string {
 	if c.Org != "" {
@@ -175,9 +208,16 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		startKey:   startKey,
 		formAction: cfg.manifestPage() + "?state=" + url.QueryEscape(state),
 		manifest:   string(m),
-		onCode: func(rctx context.Context, code string) (string, error) {
-			a, err := cfg.api().convert(rctx, code)
+		onCode: func(_ context.Context, code string) (string, error) {
+			// A closed tab must not cancel the exchange: the code is used
+			// once, and an App without its key is of no use to anyone.
+			cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer ccancel()
+			a, err := cfg.api().convert(cctx, code, cfg.Org)
 			if err != nil {
+				if a != nil {
+					err = &AppError{Slug: a.slug, SettingsURL: cfg.settingsURL(a), Err: err}
+				}
 				got <- created{err: err}
 				return "", err
 			}
@@ -188,9 +228,12 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 	hs := &http.Server{
 		Handler:           srv,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      time.Minute,
+		IdleTimeout:       10 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	go func() { _ = hs.Serve(ln) }()
+	go func() { _ = hs.Serve(netutil.LimitListener(ln, maxConns)) }()
 	defer func() {
 		sctx, scancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer scancel()
@@ -215,10 +258,15 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		return nil, timedOut(ErrTimeout)
 	}
 	defer clear(a.key)
+	// From here the App exists on GitHub.
+	settings := cfg.settingsURL(a)
+	fail := func(err error) (*Result, error) {
+		return nil, &AppError{Slug: a.slug, SettingsURL: settings, Err: err}
+	}
 
 	key, err := strategies.ParseGitHubAppPrivateKey(a.key)
 	if err != nil {
-		return nil, ErrBadKey
+		return fail(ErrBadKey)
 	}
 	appID := strconv.FormatInt(a.id, 10)
 	signer := strategies.NewGitHubAppInstallationStrategy(appID, "0", key, strategies.WithGitHubAPIBase(cfg.api().base()), strategies.WithGitHubHTTPClient(cfg.api().client()))
@@ -234,12 +282,12 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return nil, timedOut(ErrNotInstalled)
+			return fail(timedOut(ErrNotInstalled))
 		case <-time.After(pollEvery):
 		}
 	}
 
-	res := &Result{AppID: appID, Slug: a.slug, Key: append([]byte(nil), a.key...)}
+	res := &Result{AppID: appID, Slug: a.slug, Name: a.name, Owner: a.owner, OwnerType: a.ownerType, Permissions: a.perms, SettingsURL: settings, Key: append([]byte(nil), a.key...)}
 	for _, in := range found {
 		owner := strings.ToLower(in.Account.Login)
 		if !loginRE.MatchString(owner) {
@@ -251,9 +299,9 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		if err != nil {
 			res.Zero()
 			if ctx.Err() != nil {
-				return nil, timedOut(ErrNotInstalled)
+				return fail(timedOut(ErrNotInstalled))
 			}
-			return nil, err
+			return fail(err)
 		}
 		if len(repos) == 0 {
 			continue
@@ -262,7 +310,7 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 	}
 	if len(res.Installations) == 0 {
 		res.Zero()
-		return nil, ErrNoRepositories
+		return fail(ErrNoRepositories)
 	}
 	return res, nil
 }

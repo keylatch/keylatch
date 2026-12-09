@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -224,7 +226,7 @@ func (g *githubSetup) stored(ctx context.Context) error {
 	return nil
 }
 
-func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) error {
+func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) (retErr error) {
 	if _, err := g.template(); err != nil {
 		return err
 	}
@@ -250,9 +252,17 @@ func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) error {
 		cleanup()
 	}
 	if err != nil {
+		if ae, ok := errors.AsType[*githubapp.AppError](err); ok {
+			g.appLeft(ae.Slug, ae.SettingsURL)
+		}
 		return githubError(err)
 	}
 	defer res.Zero()
+	defer func() {
+		if retErr != nil {
+			g.appLeft(res.Slug, res.SettingsURL)
+		}
+	}()
 
 	for _, p := range res.Skipped {
 		g.screen.problem(p.Repo + ": " + p.Reason)
@@ -274,13 +284,33 @@ func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) error {
 		if errors.Is(err, connections.ErrConnectionExists) {
 			return onboarding.ErrConnectReplace
 		}
-		_ = connections.Delete(ctx, githubConnection, "", githubNamespace, g.store)
+		// Remove what was written only if no other process has made a
+		// connection of its own in the meantime.
+		if g.stored(ctx) != nil {
+			_ = connections.Delete(ctx, githubConnection, "", githubNamespace, g.store)
+		}
 		return onboarding.ErrConnectVerifyFailed.With(err)
 	}
 	return nil
 }
 
-// githubApprovalSummary is what the person approves: the App and where it reaches.
+// printable drops what could rewrite the terminal from text GitHub supplied.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// appLeft tells the person the App is still on GitHub.
+func (g *githubSetup) appLeft(slug, settings string) {
+	g.screen.problem(fmt.Sprintf("The GitHub App %q was created and is still on GitHub. Delete it at %s if you do not want it.", printable(slug), printable(settings)))
+}
+
+// githubApprovalSummary is what the person approves: whose App it is, what it
+// may do and where it reaches, so an App that is not theirs stands out.
 func githubApprovalSummary(res *githubapp.Result) string {
 	var repos []string
 	for _, in := range res.Installations {
@@ -290,7 +320,13 @@ func githubApprovalSummary(res *githubapp.Result) string {
 	if len(shown) > maxSummaryRepos {
 		shown = shown[:maxSummaryRepos]
 	}
-	s := fmt.Sprintf("Save the GitHub App %q (App ID %s) as the connection %s, with its private key, for %s", res.Slug, res.AppID, githubConnection, strings.Join(shown, ", "))
+	var perms []string
+	for _, k := range slices.Sorted(maps.Keys(res.Permissions)) {
+		perms = append(perms, k+"="+res.Permissions[k])
+	}
+	s := fmt.Sprintf("Save the GitHub App %q (%s, App ID %s), owned by the GitHub account %q (%s), as the connection %s, with its private key. Permissions: %s. It reaches %d repositories: %s",
+		printable(res.Name), printable(res.Slug), res.AppID, printable(res.Owner), printable(res.OwnerType), githubConnection,
+		strings.Join(perms, ", "), len(repos), printable(strings.Join(shown, ", ")))
 	if len(repos) > len(shown) {
 		s += fmt.Sprintf(" and %d more", len(repos)-len(shown))
 	}
@@ -356,6 +392,9 @@ func (g *githubSetup) prove(ctx context.Context) error {
 			g.screen.problem(p.Repo + ": " + p.Reason)
 		}
 		total += len(rep.Good)
+		if rep.Untested > 0 {
+			g.screen.problem(fmt.Sprintf("%d more repositories of %s were not tested.", rep.Untested, owner))
+		}
 	}
 	if total == 0 {
 		return onboarding.ErrGitHubNoAccess
