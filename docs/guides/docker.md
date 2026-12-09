@@ -25,6 +25,28 @@ It asks where you keep your keys (1Password or Bitwarden), takes your vault logi
 - Run it yourself, not through an AI agent: it refuses to start in an agent session. An agent that can run Docker commands on your computer can already read every Docker volume, so it is as powerful as an administrator; do not give an agent access to the Docker socket.
 - With 1Password the service account must be able to read a vault named `Keylatch`.
 
+### Connect a container that already runs
+
+Start the container as usual, then run one command on your own computer:
+
+```bash
+keylatch setup docker --agent my-agent   # a container, by name
+keylatch setup devcontainer              # the dev container of the folder you are in
+```
+
+`setup devcontainer` finds the running dev container by the `devcontainer.local_folder` label that dev container tools put on it, and asks which one only when several belong to the folder. Both commands then:
+
+- join the container to the Keylatch network;
+- put the pass in `~/.config/keylatch/token` of the container's user, readable by that user alone, sent over standard input, never in a command line;
+- add one block between `# >>> keylatch >>>` and `# <<< keylatch <<<` to that user's shell profile (`.bashrc`, `.zshrc` or `.profile`, by the user's login shell). It sets `OPENROUTER_BASE_URL` and `OPENROUTER_API_KEY` from the file. Delete those lines to remove it;
+- send a test request from inside the container, which needs `curl` there, and print `Finished` only if it worked.
+
+They change nothing in your project, so teammates without Keylatch are not affected. After you rebuild a dev container, run the command again: while the pass is still valid it asks nothing.
+
+The pass lasts 1 hour from when it was made. After that, requests from the container are refused until you run the command again, which asks you to type `yes` for a new pass. A new terminal in the container picks up the new pass.
+
+A container is refused, with `This container controls Docker, so Keylatch cannot protect your keys from it.`, when it is privileged, shares the computer's process, network, IPC or user space, has the Docker or Podman socket or a folder that holds it, can reach a Docker host over the network, has a device, has a capability such as `SYS_ADMIN` that reaches the computer, or mounts Keylatch's login volume. Run these commands yourself in a terminal, not through an AI agent.
+
 The steps below do the same by hand, and apply when you want a different layout.
 
 The steps are the same on both paths:

@@ -1793,6 +1793,8 @@ keylatch setup agent claude-code
 keylatch setup broker
 keylatch setup ci --provider github-actions
 keylatch setup docker
+keylatch setup docker --agent my-agent
+keylatch setup devcontainer
 ```
 
 #### `keylatch setup agent`
@@ -1923,12 +1925,40 @@ keylatch setup ci --write
 keylatch setup ci --provider github-actions --audience keylatch
 ```
 
+#### `keylatch setup devcontainer`
+
+Let the dev container of this folder use Keylatch.
+
+```
+keylatch setup devcontainer
+```
+
+```text
+Connect the running dev container of the folder you are in to the Keylatch
+gateway in Docker (set up with 'keylatch setup docker'). It joins the
+container to Keylatch's network, puts a pass in a file only the container's
+user can read, adds one marked block to that user's shell profile, and sends
+a test request from inside the container. It changes nothing in your project,
+so teammates without Keylatch are not affected.
+
+Start the dev container as usual first. After you rebuild it, run this again.
+The pass lasts 1 hour; once it has expired, requests from the container are
+refused until you run this command again. A container that can control
+Docker is refused.
+```
+
+Examples:
+
+```
+keylatch setup devcontainer
+```
+
 #### `keylatch setup docker`
 
 Run Keylatch in Docker and check that it works.
 
 ```
-keylatch setup docker
+keylatch setup docker [flags]
 ```
 
 ```text
@@ -1937,12 +1967,23 @@ login and your OpenRouter key at hidden prompts, starts the gateway, and sends
 one real request through it. The vault login goes into a Docker volume that
 only the gateway container can read; nothing secret goes in a command line or
 a file on this computer. Run it again at any time: it skips what is done.
+
+With --agent, connect a container that is already running instead: it joins
+Keylatch's network, gets a pass in a file only its user can read and one marked
+block in that user's shell profile, and sends a test request from inside. A
+container that can control Docker is refused. The pass lasts 1 hour; after
+that, requests from the container are refused until you run the command again.
 ```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--agent` |  | connect this running container to Keylatch |
 
 Examples:
 
 ```
 keylatch setup docker
+keylatch setup docker --agent my-agent
 ```
 
 #### `keylatch setup vault`

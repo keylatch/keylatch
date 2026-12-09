@@ -181,7 +181,7 @@ func TestSetupDockerFinishesAfterARealRequestAndAsksNothingTheSecondTime(t *test
 			_ = i
 		}
 	}
-	assert.NotContains(t, out, "--agent", "the screen names a command that does not exist yet")
+	assert.Contains(t, out, "keylatch setup docker --agent <container>")
 	assert.True(t, bytes.Contains(w.stdins[indexOfCall(t, w, "add")], []byte("OR-KEY")), "the key must travel on standard input")
 
 	before := len(w.calls)

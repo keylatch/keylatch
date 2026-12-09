@@ -126,6 +126,7 @@ A build without the list, such as a development build, does not suggest the desk
 | admin_required | This change needs an admin session. Run setup yourself in a terminal instead. | keylatch setup |
 | agent_session | Setup must be run by you in a terminal, not inside an AI session. | keylatch setup |
 | agent_setup_failed | The agent's settings could not be changed. | keylatch setup agent &lt;name&gt; |
+| attach_gateway | Keylatch is not running in Docker yet. Set it up first. | keylatch setup docker |
 | broker_adopt_failed | Your secrets could not be moved into the broker store. | keylatch broker adopt |
 | broker_busy | The broker install is already waiting for your answer. | keylatch doctor |
 | broker_cooldown | The broker install was declined a moment ago. Wait a minute before asking again. | keylatch setup broker |
@@ -138,6 +139,14 @@ A build without the list, such as a development build, does not suggest the desk
 | connect_replace | This provider is already connected. Replacing its key needs you in a terminal. | keylatch connection add &lt;provider&gt; |
 | connect_retry | The key was saved, but the provider could not be reached to check it. Check it again in a moment. | keylatch doctor |
 | connect_verify_failed | Keylatch could not add this connection or could not verify it with the provider, so nothing was saved. | keylatch connection add |
+| container_connect | Keylatch could not connect the container to its network. | keylatch setup docker --agent &lt;container&gt; |
+| container_controls_docker | This container controls Docker, so Keylatch cannot protect your keys from it. | keylatch setup docker --agent &lt;container&gt; |
+| container_deliver | Keylatch could not put the pass in the container. Its user needs a home folder it can write to. | keylatch setup docker --agent &lt;container&gt; |
+| container_no_curl | The container has no curl, so Keylatch could not send the test request from inside. Install curl in it, then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_none | That container is not running. Start it, then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_user | Keylatch could not tell which user works in the container. | keylatch setup docker --agent &lt;container&gt; |
+| devcontainer_none | No running dev container was found for this folder. Start it from your editor, then run this in the project folder. | keylatch setup devcontainer |
+| devcontainer_several | More than one dev container is running for this folder. Choose one. | keylatch setup devcontainer |
 | docker_image | Keylatch could not be downloaded. Check your internet connection. | keylatch setup docker |
 | docker_key_rejected | The service did not accept the key, or could not be reached. Run this again and check the key. | keylatch setup docker |
 | docker_missing | Docker is not installed. Install Docker, then run this again. | keylatch setup docker |

@@ -33,18 +33,27 @@ var (
 )
 
 func newSetupDockerCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "docker",
 		Short: "Run Keylatch in Docker and check that it works",
 		Long: `Run the gateway in Docker. It asks where you keep your keys, takes your vault
 login and your OpenRouter key at hidden prompts, starts the gateway, and sends
 one real request through it. The vault login goes into a Docker volume that
 only the gateway container can read; nothing secret goes in a command line or
-a file on this computer. Run it again at any time: it skips what is done.`,
-		Example: `  keylatch setup docker`,
-		Args:    cobra.NoArgs,
-		RunE:    runSetupDocker,
+a file on this computer. Run it again at any time: it skips what is done.
+
+With --agent, connect a container that is already running instead: it joins
+Keylatch's network, gets a pass in a file only its user can read and one marked
+block in that user's shell profile, and sends a test request from inside. A
+container that can control Docker is refused. The pass lasts 1 hour; after
+that, requests from the container are refused until you run the command again.`,
+		Example: `  keylatch setup docker
+  keylatch setup docker --agent my-agent`,
+		Args: cobra.NoArgs,
+		RunE: runSetupDocker,
 	}
+	cmd.Flags().String("agent", "", "connect this running container to Keylatch")
+	return cmd
 }
 
 func dockerStack() (*dockersetup.Stack, error) {
@@ -73,8 +82,12 @@ func dockerStack() (*dockersetup.Stack, error) {
 func runSetupDocker(c *cobra.Command, _ []string) error {
 	// An agent is refused before anything starts: inside the container the
 	// check could not see the agent on this computer.
-	if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
-		return withExitCode(exitcode.SecurityBlock, onboarding.ErrAgentSession.With(errors.New(setupSecurityBlockMessage(llmcontext.DefaultLookup))))
+	if err := refuseAgentSession(); err != nil {
+		return err
+	}
+	if c.Flags().Changed("agent") {
+		agent, _ := c.Flags().GetString("agent")
+		return runSetupAttach(c, agent)
 	}
 	if !setupDockerTerminal() {
 		return withExitCode(exitcode.UserError, onboarding.ErrTerminalRequired)
@@ -92,7 +105,11 @@ func runSetupDocker(c *cobra.Command, _ []string) error {
 	fmt.Fprintln(out)
 	res := onboarding.Run(ctx, dockerPlan(st, out), &terminalScreen{in: c.InOrStdin(), out: out})
 	if res.State == onboarding.StateFinished {
-		fmt.Fprintf(out, "\nFinished. Agents in other containers can use OpenRouter through Keylatch:\n"+
+		fmt.Fprintf(out, "\nFinished. To connect an agent's container, run:\n"+
+			"  keylatch setup docker --agent <container>\n"+
+			"For a dev container, run this in the project folder:\n"+
+			"  keylatch setup devcontainer\n"+
+			"To connect something else by hand:\n"+
 			"  address:  %s, from a container on the Docker network %s\n"+
 			"  token:    the file %s in the Docker volume %s, good for 1 hour\n"+
 			"How an agent uses them is in docs/guides/docker.md.\n",

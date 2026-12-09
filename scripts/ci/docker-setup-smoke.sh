@@ -8,7 +8,10 @@
 #   - no canary appears in the screen, in any container log, in any process
 #     argument seen while it runs, or in any file under the config directory;
 #   - the login files in the secrets volume belong to the container user, mode 0400;
-#   - a second run asks nothing and finishes again.
+#   - a second run asks nothing and finishes again;
+#   - `setup docker --agent` and `setup devcontainer` connect running containers, put
+#     the pass in a 0600 file of the container's user, change nothing in the project,
+#     refuse a container with the Docker socket, and ask nothing when run again.
 #
 # Usage: bash scripts/ci/docker-setup-smoke.sh
 #   KEYLATCH_IMAGE   image under test (default keylatch:dev)
@@ -54,6 +57,7 @@ cleanup() {
   if [[ $status -ne 0 && -f "$CONFIG_DIR/docker/compose.yaml" ]]; then
     "${COMPOSE[@]}" logs --no-color 2>/dev/null | tail -n 40 || true
   fi
+  docker rm --force "$PROJECT-agent" "$PROJECT-devc" "$PROJECT-sock" >/dev/null 2>&1 || true
   if [[ -f "$CONFIG_DIR/docker/compose.yaml" ]]; then
     "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
   fi
@@ -173,12 +177,15 @@ chmod 0600 "$SMOKE_DIR/canaries.txt"
 ) &
 WATCHER=$!
 
-run_setup() {
+run_setup() { run_keylatch "$1" setup docker; }
+
+run_keylatch() {
   local answers=$1
+  shift
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${XDG_RUNTIME_DIR:+XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"} \
     TERM=xterm KEYLATCH_CONFIG_DIR="$CONFIG_DIR" KEYLATCH_DOCKER_PROJECT="$PROJECT" \
     KEYLATCH_DOCKER_IMAGE="$KEYLATCH_IMAGE" ${KEYLATCH_DOCKER_PROBE_IMAGE:+KEYLATCH_DOCKER_PROBE_IMAGE="$KEYLATCH_DOCKER_PROBE_IMAGE"} \
-    python3 -I "$SMOKE_DIR/drive.py" "$answers" "$SMOKE_DIR/bin/keylatch" setup docker
+    python3 -I "$SMOKE_DIR/drive.py" "$answers" "$SMOKE_DIR/bin/keylatch" "$@"
 }
 
 PROBE_IMAGE="${KEYLATCH_DOCKER_PROBE_IMAGE:-docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69}"
@@ -214,6 +221,50 @@ second="$(run_setup '[]')" || {
 }
 grep -q 'Finished' <<<"$second" || fail "no Finished on the second screen"
 grep -q 'Choose \[1\]' <<<"$second" && fail "the second run asked a question"
+
+log "connecting a running container, and a dev container, and refusing one with the Docker socket"
+PROBE_USER=curl_user
+start_box() {
+  local name=$1
+  shift
+  docker run --detach --name "$name" --user "$PROBE_USER" --entrypoint sleep "$@" "$PROBE_IMAGE" 3600 >/dev/null
+}
+mkdir -p "$SMOKE_DIR/proj"
+echo "package main" >"$SMOKE_DIR/proj/main.go"
+proj_before="$(cd "$SMOKE_DIR/proj" && find . -type f -exec sha256sum {} + | sort)"
+start_box "$PROJECT-agent"
+start_box "$PROJECT-devc" --label "devcontainer.local_folder=$SMOKE_DIR/proj"
+start_box "$PROJECT-sock" --volume /var/run/docker.sock:/var/run/docker.sock
+
+agent_out="$(run_keylatch '[]' setup docker --agent "$PROJECT-agent")" || {
+  printf '%s\n' "$agent_out" | sed 's/\r$//' >&2
+  fail "setup docker --agent did not finish"
+}
+grep -q 'Finished' <<<"$agent_out" || fail "no Finished for --agent"
+grep -q 'A test request from inside the container worked' <<<"$agent_out" || fail "no proof line for --agent"
+
+dev_out="$(cd "$SMOKE_DIR/proj" && run_keylatch '[]' setup devcontainer)" || {
+  printf '%s\n' "$dev_out" | sed 's/\r$//' >&2
+  fail "setup devcontainer did not finish"
+}
+grep -q 'Finished' <<<"$dev_out" || fail "no Finished for the dev container"
+[[ "$(cd "$SMOKE_DIR/proj" && find . -type f -exec sha256sum {} + | sort)" == "$proj_before" ]] || fail "the project changed"
+
+for box in "$PROJECT-agent" "$PROJECT-devc"; do
+  [[ "$(docker exec "$box" stat -c '%a %U' "/home/$PROBE_USER/.config/keylatch/token")" == "600 $PROBE_USER" ]] ||
+    fail "$box: the token file is not 0600 and the container user's"
+  docker exec "$box" grep -q '^# >>> keylatch >>>$' "/home/$PROBE_USER/.profile" || fail "$box: no marked block"
+done
+
+again="$(run_keylatch '[]' setup docker --agent "$PROJECT-agent")" || fail "setup docker --agent did not finish a second time"
+grep -q 'Choose \[1\]\|Let agents' <<<"$again" && fail "the second --agent run asked a question"
+
+if sock_out="$(run_keylatch '[]' setup docker --agent "$PROJECT-sock")"; then
+  fail "a container with the Docker socket was connected"
+fi
+grep -q 'This container controls Docker' <<<"$sock_out" || fail "no refusal for the Docker socket"
+docker inspect --format '{{json .NetworkSettings.Networks}}' "$PROJECT-sock" | grep -q "${PROJECT}_agents" &&
+  fail "the refused container was joined to the network"
 
 touch "$SMOKE_DIR/done"
 wait "$WATCHER" || true
