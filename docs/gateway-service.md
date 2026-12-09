@@ -42,6 +42,34 @@ shred -u "$XDG_RUNTIME_DIR/kek"
 - Keep a copy of the identity somewhere safe if you need to recover the vault on another
   machine: a TPM2-bound credential cannot be decrypted elsewhere.
 
+## Run a command with the sealed key
+
+The keyring of this setup records its key type as `age-env`: the identity exists only inside the
+service, where systemd hands it over, and nowhere a terminal can reach it. A command you run in
+your own shell that has to open the vault key or the audit log (`keylatch gateway apply`,
+`keylatch gateway token create`, `keylatch audit tail`, `keylatch connection add`) therefore stops
+with "the vault key is not available to this process" and does not ask for a passphrase: there is none.
+A keyring that is wrapped with a passphrase still asks for it.
+
+Run such a command inside a transient unit that is given the same credential as the service:
+
+```bash
+systemd-run --user --pipe --wait --collect --quiet --expand-environment=no \
+  -p LoadCredentialEncrypted=kek:$HOME/.config/keylatch/gateway/kek.cred \
+  sh -c 'export KEYLATCH_AGE_IDENTITY=$CREDENTIALS_DIRECTORY/kek; exec keylatch gateway token create NAME --ttl 1h --quiet' </dev/null
+```
+
+- Replace everything after `exec` with the command. Use single quotes around the whole `sh -c` script and
+  write `$CREDENTIALS_DIRECTORY` literally: the transient unit sets it, and `--expand-environment=no`
+  keeps systemd from expanding it first.
+- The unit runs in `/`, not in your current directory: give `--out` and `-f` an absolute path
+  (`--out "$HOME/..."` is expanded by your shell before systemd sees it), and use the full path of
+  `keylatch` if the user manager's `PATH` does not contain it.
+- A command that needs your approval (a token with a capability, `--allow ...`) asks on a terminal.
+  Use `--pty` instead of `--pipe` and leave out `</dev/null`, so the prompt reaches you.
+- `kek.cred` is in the gateway directory (`KEYLATCH_GATEWAY_DIR` moves it). systemd decrypts it for
+  this one unit, as for the service; the plaintext is never written to disk.
+
 ## Configure
 
 Settings are in `~/.config/keylatch/config.json` (the operator config; nothing else is read for
@@ -59,9 +87,11 @@ cat > gateway.json <<'JSON'
 }
 JSON
 keylatch gateway apply -f gateway.json   # prints the difference, restarts the unit if it runs
-keylatch gateway status --json              # effective settings; --json for machines
-keylatch gateway status --json           # same, plus nothing secret
+keylatch gateway status --json           # effective settings, nothing secret
 ```
+
+On a host whose key is sealed as above, run `gateway apply` through the
+[sealed-key wrapper](#run-a-command-with-the-sealed-key) with an absolute `-f` path.
 
 The file becomes:
 
@@ -88,6 +118,31 @@ The file becomes:
 - `KEYLATCH_GATEWAY_LISTEN` and `KEYLATCH_GATEWAY_ALLOW_SOURCE` (comma-separated CIDRs) set the listen address and the allowed sources of a gateway whose config sets none, as the container recipes do; `gateway up --proxy-listen` overrides the proxy listeners for one run.
 - `keylatch gateway apply -f gateway.json` writes these settings from one file.
   `keylatch gateway status --json` prints the current settings in the form that file takes.
+
+## Host firewall
+
+A gateway that listens on the VM bridge is reachable only if the host's firewall accepts the
+VM subnet on the gateway port and on every proxy port. firewalld and ufw drop it by default:
+`connection refused` or a timeout in the VM while `ss -ltn` on the host shows the port listening
+means this. Allow the subnet, for example:
+
+```bash
+sudo firewall-cmd --permanent --zone=libvirt \
+  --add-rich-rule='rule family="ipv4" source address="10.0.2.0/24" port port="7878-7879" protocol="tcp" accept'
+sudo firewall-cmd --reload
+# ufw: sudo ufw allow from 10.0.2.0/24 to any port 7878:7879 proto tcp
+```
+
+Use the zone that holds the bridge and the ports of your `listen` addresses. Keep `allow_source`
+as tight as the firewall rule.
+
+### NAT on the VM subnet
+
+A masquerade rule for the VM subnet that also matches the loopback interface rewrites the
+host's own connections to the gateway, so the gateway sees a source address that is not in
+`allow_source` and refuses the host with `source_not_allowed` (the audit log and
+`keylatch gateway logs` show it). Limit the rule to the outgoing interface, for example
+`-s 10.0.2.0/24 ! -o lo -j MASQUERADE` or `oifname "eth0"` in nftables, not just `-s 10.0.2.0/24`.
 
 ## Install
 
@@ -358,7 +413,8 @@ created it.
 ```bash
 loginctl enable-linger "$USER"
 # 1. Vault key and backend credential: see the sections above.
-# 2. Settings: one file, see docs/gateway-apply.md.
+# 2. Settings: one file, see docs/gateway-apply.md. On a sealed-key host, run it
+#    through the wrapper in "Run a command with the sealed key".
 keylatch gateway apply -f gateway.json
 # 3. Install and start; only the backend credential is a flag.
 keylatch gateway up --service --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN:$HOME/.config/keylatch/gateway/op-sa.cred
@@ -384,8 +440,12 @@ keylatch gateway token create devbox-mint --allow github.mint --ttl 1h --renewab
   --out ~/.config/devbox/mint-token
 ```
 
+(On a sealed-key host, run it through the [wrapper](#run-a-command-with-the-sealed-key) with `--pty`
+and an absolute `--out`.)
+
 A token that is not used for longer than its lifetime expires, and so does one that reaches
-its limit; create a new token then. Revoking a token ends it at once, however it was used.
+its limit: an idle guest has to be given a new token, so `--renewable-for` is not a way to park one
+for a month. Create a new token then. Revoking a token ends it at once, however it was used.
 
 ### One credential per guest: the session token is the proxy credential
 
@@ -471,6 +531,28 @@ HTTP/2 to GitHub where offered. Refused paths answer `403` with a JSON body; git
 `The requested URL returned error: 403`. An unknown proxy user fails the tunnel (`CONNECT tunnel
 failed, response 407`). Git commands that reach an owner use that owner's `.proxy` entry; a
 mismatch (one owner's proxy user asking for another owner's repository) is `owner_mismatch`.
+
+### Troubleshooting the proxy
+
+When a guest cannot get a token the guest sees only `503 credential_unavailable`; the cause is in the
+host log (`journalctl --user -u keylatch-gateway`), one line per installation and cause per minute,
+never with a key, token, reference or anything GitHub answered. The line says `cause`, the
+`connection`, the `owner` and the `fix`:
+
+| `cause` | Meaning and fix |
+|---|---|
+| `key_unreadable` | The App id, private key or installation id of the connection cannot be read from the backend, or an external reference (`op://...`) in them does not resolve. Run `keylatch connection test github-app` and `keylatch gateway status --check-backend`; re-add the connection if a field is missing. |
+| `github_refused`, `http_status=401` | GitHub did not accept the App's credentials: check `app_id` and that the private key is a current key of the App. |
+| `github_refused`, `http_status=403` | The App is suspended or may not create this token (permissions). |
+| `github_refused`, `http_status=404` | GitHub does not know the installation id: check `installation_<owner>` and that the App is installed on that account. |
+| `github_refused`, `http_status=422` | A repository listed for the installation does not exist or the App is not installed on it. Correct the list in `gateway.json` and apply it, or install the App on that repository. The listener never drops a repository from the token on its own. |
+| `reply_mismatch` | GitHub issued a token for other repositories or permissions than requested; it was revoked. Check the installation's repositories and permissions against the App's settings. |
+| `github_unreachable` | The request to GitHub failed: check the host's network and DNS. |
+
+A guest that gets `407` and git shows only `CONNECT tunnel failed, response 407` has either no valid
+token or a proxy user name that is not an owner of the listener. The host log then says
+`unknown_installation` (or `installation_required` for a Bearer credential with several
+installations) and lists `configured_owners`; the user name itself is not logged.
 
 ### Risks
 

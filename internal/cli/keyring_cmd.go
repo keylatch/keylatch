@@ -110,6 +110,10 @@ func readPassphrase() ([]byte, error) {
 	return pass, nil
 }
 
+// sealedKeyDoc names the section that shows how to run a command with a vault
+// key that only the gateway service holds.
+const sealedKeyDoc = "docs/gateway-service.md#run-a-command-with-the-sealed-key"
+
 // openKeyringFromEnv opens the keyring paths.ResolveKeyringPath selects.
 func openKeyringFromEnv() (*keyring.Keyring, filebe.KEK, string, error) {
 	return openKeyringAt(paths.ResolveKeyringPath(os.Getenv), true)
@@ -147,6 +151,11 @@ func openKeyringAt(krPath string, interactive bool) (*keyring.Keyring, filebe.KE
 		}
 	}
 
+	// Only a passphrase-wrapped keyring has a passphrase to ask for. A key
+	// sealed for the gateway service (age-env, held by the unit) has none.
+	if kekType, typeErr := file.KeyringKEKType(krPath); typeErr == nil && kekType != "" && kekType != "passphrase" {
+		return nil, nil, "", fmt.Errorf("open keyring %q: the vault key is not available to this process (KEK type %s): when it is sealed for the gateway service, run the command with the service credential, see %s", krPath, kekType, sealedKeyDoc)
+	}
 	if !interactive || len(kf.Salt) == 0 {
 		return nil, nil, "", fmt.Errorf("open keyring %q: no KEK available without a passphrase", krPath)
 	}

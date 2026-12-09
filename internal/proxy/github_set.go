@@ -3,6 +3,7 @@ package proxy
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -44,6 +45,11 @@ func (s *GitHubSet) Hosts() []string { return s.first.Hosts() }
 
 // IsGitHubHost reports whether host (no port) belongs to the listener.
 func (s *GitHubSet) IsGitHubHost(host string) bool { return s.first.IsGitHubHost(host) }
+
+// Owners lists the GitHub accounts the listener serves, sorted.
+func (s *GitHubSet) Owners() []string {
+	return slices.Sorted(maps.Keys(s.byOwner))
+}
 
 // Select returns the installation for the Proxy-Authorization user name. An
 // empty name (Bearer auth) selects the only installation when there is exactly

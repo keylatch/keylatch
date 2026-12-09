@@ -65,13 +65,20 @@ func (r *setupRun) stepAgents() error {
 	if err != nil {
 		return err
 	}
+	set := 0
 	for _, d := range targets {
-		if err := r.setupAgent(d); err != nil {
+		err := r.setupAgent(d)
+		if errors.Is(err, errAgentChangeDeclined) {
+			r.say("Skipped %s: no change was made.", d.Name)
+			continue
+		}
+		if err != nil {
 			return onboarding.ErrAgentSetupFailed.With(fmt.Errorf("%s: %w", d.ID, err))
 		}
+		set++
 	}
 	status := onboarding.StatusDone
-	if len(targets) == 0 {
+	if set == 0 {
 		status = onboarding.StatusSkipped
 		r.say("%s", text.Skipped)
 	} else {
@@ -135,6 +142,10 @@ func (r *setupRun) pickAgents(text onboarding.StepCopy, found []string) ([]strin
 	}
 }
 
+// errAgentChangeDeclined is a person saying no to one agent's change; setup
+// leaves that agent alone and goes on.
+var errAgentChangeDeclined = errors.New("the change was declined")
+
 // setupAgent installs the guard and the state read denies of one harness
 // through the code of `setup agent`: first the diff, which a person confirms,
 // then the change, then the offer of an alias or wrapper.
@@ -157,7 +168,7 @@ func (r *setupRun) setupAgent(d harness.Descriptor) error {
 			return err
 		}
 		if !ok {
-			return errors.New("the change was declined")
+			return errAgentChangeDeclined
 		}
 	}
 	if err := delegate(r.c, newAgentInstallCmd(), []string{d.ID}); err != nil {

@@ -89,6 +89,7 @@ type Server struct {
 	transportOnce sync.Once
 	tokenOnce     sync.Once
 	tokenErr      error
+	refusalLog    LogLimiter
 }
 
 // proxyAuthHeader is the header callers present the proxy token in.
@@ -270,6 +271,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	in, refusal := s.GitHub.Select(callerUser(r))
 	if in == nil {
 		s.auditDeny(r.Context(), refusal, r.Host)
+		s.logSelectionRefusal(refusal, r.Host)
 		w.Header().Set("Proxy-Authenticate", `Basic realm="keylatch"`)
 		jsonError(w, http.StatusProxyAuthRequired, refusal)
 		return
@@ -361,6 +363,20 @@ func (s *Server) auditDeny(ctx context.Context, reason, host string) {
 	}); err != nil {
 		slog.Error("github proxy could not record a refusal in the audit log", "reason", reason, "error", err)
 	}
+}
+
+// logSelectionRefusal tells the host why a guest was answered 407 with the
+// bare status git shows. The user name the guest sent is not logged: a token
+// put in the wrong place would end up there.
+func (s *Server) logSelectionRefusal(refusal, host string) {
+	if !s.refusalLog.Allow(refusal) {
+		return
+	}
+	slog.Warn("github proxy refused a caller: "+refusal,
+		"reason", refusal,
+		"host", host,
+		"configured_owners", strings.Join(s.GitHub.Owners(), ","),
+		"fix", "the Proxy-Authorization user name must be the GitHub account that owns the repository (http://OWNER:TOKEN@proxy), one of configured_owners")
 }
 
 // refuseAudit answers a request that cannot be served because the audit log
