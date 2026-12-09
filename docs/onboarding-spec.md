@@ -131,6 +131,7 @@ A build without the list, such as a development build, does not suggest the desk
 | broker_cooldown | The broker install was declined a moment ago. Wait a minute before asking again. | keylatch setup broker |
 | broker_install_failed | The system broker could not be installed. | keylatch setup broker |
 | broker_unavailable | The system broker is not available on this machine. Keylatch runs in in-user mode instead. | keylatch doctor |
+| cancelled | Setup was stopped before it finished. | keylatch setup |
 | check_failed | The check found problems. | keylatch doctor --fix |
 | config_unreadable | Keylatch could not read its configuration file. | keylatch doctor --fix |
 | connect_key_missing | The key for this provider was not found where you said it is. | keylatch connection add |

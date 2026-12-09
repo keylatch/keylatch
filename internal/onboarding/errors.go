@@ -106,6 +106,7 @@ var (
 	ErrConnectReplace      = newError("connect_replace", "This provider is already connected. Replacing its key needs you in a terminal.", "keylatch connection add <provider>")
 	ErrConnectRetry        = newError("connect_retry", "The key was saved, but the provider could not be reached to check it. Check it again in a moment.", "keylatch doctor")
 	ErrAdminRequired       = newError("admin_required", "This change needs an admin session. Run setup yourself in a terminal instead.", "keylatch setup")
+	ErrCancelled           = newError("cancelled", "Setup was stopped before it finished.", "keylatch setup")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -117,7 +118,7 @@ func Catalogue() []*NextStepError {
 		ErrBrokerUnavailable, ErrBrokerInstallFailed, ErrBrokerAdoptFailed,
 		ErrNoAgents, ErrAgentSetupFailed,
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
-		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
+		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired, ErrCancelled,
 		ErrKeyRequired, ErrRequestInvalid,
 		ErrAdminRequired, ErrTryPolicy, ErrTryNotRunnable, ErrBrokerBusy, ErrBrokerCooldown, ErrTryBusy,
 		ErrVaultAlreadySet, ErrConnectReplace, ErrConnectRetry,

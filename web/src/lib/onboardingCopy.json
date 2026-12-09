@@ -318,6 +318,11 @@
       "next": "keylatch doctor"
     },
     {
+      "code": "cancelled",
+      "message": "Setup was stopped before it finished.",
+      "next": "keylatch setup"
+    },
+    {
       "code": "check_failed",
       "message": "The check found problems.",
       "next": "keylatch doctor --fix"
