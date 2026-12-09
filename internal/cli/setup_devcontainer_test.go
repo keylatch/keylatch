@@ -36,6 +36,7 @@ type attachWorld struct {
 	// folderOf lists the dev containers: id to project folder.
 	folderOf map[string]string
 	tryCode  string
+	made     int
 }
 
 type ctr struct {
@@ -43,6 +44,8 @@ type ctr struct {
 	mounts    []map[string]string
 	privilege bool
 	user      string
+	image     string
+	secOpt    []string
 	joined    bool
 	token     string
 	profile   bool
@@ -62,11 +65,13 @@ func newAttachWorld(t *testing.T, boxes ...*ctr) *attachWorld {
 }
 
 func (w *attachWorld) setPass(exp time.Time, tag string) {
-	enc := base64.RawURLEncoding.EncodeToString
-	w.files["/tokens/t/agent"] = []byte(enc([]byte(`{}`)) + "." + enc([]byte(fmt.Sprintf(`{"exp":%d}`, exp.Unix()))) + ".sig" + tag)
+	w.files["/tokens/t/agent"] = mintPass(exp, tag)
 }
 
-func (w *attachWorld) pass() string { return string(w.files["/tokens/t/agent"]) }
+func mintPass(exp time.Time, tag string) []byte {
+	enc := base64.RawURLEncoding.EncodeToString
+	return []byte(enc([]byte(`{}`)) + "." + enc([]byte(fmt.Sprintf(`{"exp":%d}`, exp.Unix()))) + ".sig" + tag)
+}
 
 func (w *attachWorld) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	switch args[0] {
@@ -87,8 +92,8 @@ func (w *attachWorld) Output(ctx context.Context, stdin io.Reader, args ...strin
 					}
 					return json.Marshal(map[string]any{
 						"Id": id, "Name": "/" + b.name, "State": map[string]any{"Running": true},
-						"Config":          map[string]any{"User": b.user, "Labels": map[string]string{}},
-						"HostConfig":      map[string]any{"Privileged": b.privilege},
+						"Config":          map[string]any{"User": b.user, "Image": b.image, "Labels": map[string]string{}},
+						"HostConfig":      map[string]any{"Privileged": b.privilege, "SecurityOpt": b.secOpt},
 						"Mounts":          mounts,
 						"NetworkSettings": map[string]any{"Networks": nets},
 					})
@@ -123,6 +128,8 @@ func (w *attachWorld) Output(ctx context.Context, stdin io.Reader, args ...strin
 		b := w.boxes[args[indexOf(args, "sh")-1]]
 		script := args[len(args)-1]
 		switch {
+		case strings.Contains(script, `printf '%s\n%s\n' "$h" "$p"`):
+			return []byte("/home/vscode\n/home/vscode/.bashrc\n"), nil
 		case strings.Contains(script, "KEYLATCH_BLOCK"):
 			b.token, b.profile = strings.TrimSpace(string(in)), true
 			return nil, nil
@@ -150,12 +157,28 @@ func indexOf(args []string, w string) int {
 	return -1
 }
 
-func (w *attachWorld) Terminal(ctx context.Context, args ...string) error {
-	if err := w.dockerWorld.Terminal(ctx, args...); err != nil {
-		return err
+func (w *attachWorld) Terminal(_ context.Context, args ...string) error {
+	w.calls = append(w.calls, args)
+	w.stdins = append(w.stdins, nil)
+	w.made++
+	for i, a := range args {
+		if a == "--out" && i+1 < len(args) {
+			w.files[args[i+1]] = mintPass(time.Now().Add(time.Hour), fmt.Sprint(w.made))
+		}
 	}
-	w.setPass(time.Now().Add(time.Hour), "NEW")
 	return nil
+}
+
+func (w *attachWorld) pass() string { _, p := w.containerPass(); return p }
+
+// containerPass is the pass made for a container, by the file it was written to.
+func (w *attachWorld) containerPass() (file, pass string) {
+	for f, v := range w.files {
+		if strings.HasPrefix(f, "/tokens/t/docker-") {
+			return f, string(v)
+		}
+	}
+	return "", ""
 }
 
 func (w *attachWorld) sawCall(first string) bool {
@@ -226,7 +249,7 @@ func TestSetupDevContainerFinishesAfterARequestFromInsideAndChangesNoProjectFile
 		`ok  Found the dev container for "` + filepath.Base(project) + `"`,
 		"ok  Connected it to Keylatch", "ok  A test request from inside the container worked",
 		"Finished. Open a new terminal in the container.", "After you rebuild the container, run this command again.",
-		"The pass works until", "requests from the container", "are refused until you run this command again",
+		"It works until", "1 hour after it was made", "requests from the container", "are refused until you run this command again",
 	}
 	at := 0
 	for _, s := range order {
@@ -274,7 +297,7 @@ func TestSetupDevContainerAfterARebuildAsksNothingWhileThePassIsValid(t *testing
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "Finished.")
 	assert.NotContains(t, out, "Choose")
-	assert.NotContains(t, out, "Let agents")
+	assert.NotContains(t, out, "Let this container")
 	assert.Equal(t, pass, w.pass(), "a live pass is reused")
 	assert.Equal(t, pass, w.boxes[ctrID2].token)
 	for _, c := range w.calls[before:] {
@@ -297,12 +320,38 @@ func TestSetupDevContainerMakesANewPassWhenTheOldOneHasExpired(t *testing.T) {
 	w := newAttachWorld(t, &ctr{name: "app"})
 	project := attachFixture(t, w)
 	w.folderOf[ctrID] = project
-	w.setPass(time.Now().Add(-time.Minute), "")
 	out, _, err := caRun(t, strings.NewReader(""), "setup", "devcontainer")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "Let agents in this container use OpenRouter for 1 hour?")
+	assert.Contains(t, out, "Let this container use OpenRouter for 1 hour?")
+	file, first := w.containerPass()
+	assert.Contains(t, file, "/tokens/t/docker-", "the pass is the container's own, not the shared one")
+	assert.NotContains(t, file, "docker-agents")
 	assert.True(t, w.ran("token", "create"))
-	assert.Contains(t, w.boxes[ctrID].token, "NEW")
+
+	w.files[file] = mintPass(time.Now().Add(-time.Minute), "old")
+	out, _, err = caRun(t, strings.NewReader(""), "setup", "devcontainer")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Let this container use OpenRouter for 1 hour?")
+	assert.NotEqual(t, first, w.pass())
+	assert.Equal(t, w.pass(), w.boxes[ctrID].token, "the new pass replaced the old one in the container")
+}
+
+func TestTwoContainersGetTwoPasses(t *testing.T) {
+	w := newAttachWorld(t, &ctr{name: "one"}, &ctr{name: "two"})
+	attachFixture(t, w)
+	for _, name := range []string{"one", "two"} {
+		_, _, err := caRun(t, strings.NewReader(""), "setup", "docker", "--agent", name)
+		require.NoError(t, err)
+	}
+	var passes []string
+	for f, v := range w.files {
+		if strings.HasPrefix(f, "/tokens/t/docker-") {
+			passes = append(passes, string(v))
+		}
+	}
+	require.Len(t, passes, 2)
+	assert.NotEqual(t, passes[0], passes[1])
+	assert.NotEqual(t, w.boxes[ctrID].token, w.boxes[ctrID2].token)
 }
 
 func TestSetupDevContainerRefusesAContainerThatControlsDocker(t *testing.T) {
@@ -410,4 +459,79 @@ func TestSetupDockerFinishNamesTheAgentCommand(t *testing.T) {
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "Finished. To connect an agent's container, run:\n  keylatch setup docker --agent <container>\n")
 	assert.True(t, bytes.Contains([]byte(out), []byte("keylatch setup devcontainer")))
+}
+
+func TestSetupDevContainerShowsWhichContainerItFound(t *testing.T) {
+	w := newAttachWorld(t, &ctr{name: "my-app-dev", image: "mcr.microsoft.com/devcontainers/go:1"})
+	project := attachFixture(t, w)
+	w.folderOf[ctrID] = project
+	out, _, err := caRun(t, strings.NewReader(""), "setup", "devcontainer")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, `container "my-app-dev", image "mcr.microsoft.com/devcontainers/go:1", id cccccccccccc`)
+}
+
+func TestSetupDevContainerAsksBeforeUsingTheContainerOfAnotherFolder(t *testing.T) {
+	for answer, connected := range map[string]bool{"yes\n": true, "no\n": false} {
+		w := newAttachWorld(t, &ctr{name: "app"})
+		project := attachFixture(t, w)
+		w.folderOf[ctrID] = filepath.Dir(project)
+		out, _, err := caRun(t, strings.NewReader(answer), "setup", "devcontainer")
+		assert.Contains(t, out, "belongs to the folder "+filepath.Dir(project))
+		assert.Equal(t, connected, w.boxes[ctrID].joined, out)
+		if connected {
+			require.NoError(t, err, out)
+		} else {
+			require.Error(t, err)
+			assert.Contains(t, out, onboarding.ErrContainerDeclined.Message)
+			assert.False(t, w.ran("token", "create"), "a pass was made for a container the person declined")
+			assert.False(t, w.sawCall("exec"))
+		}
+	}
+}
+
+func TestSetupDevContainerAsksBeforeConnectingAContainerWithItsSafetyChecksOff(t *testing.T) {
+	for answer, connected := range map[string]bool{"yes\n": true, "\n": false} {
+		w := newAttachWorld(t, &ctr{name: "app", secOpt: []string{"seccomp=unconfined"}})
+		project := attachFixture(t, w)
+		w.folderOf[ctrID] = project
+		out, _, err := caRun(t, strings.NewReader(answer), "setup", "devcontainer")
+		assert.Contains(t, out, "Docker's safety checks are turned off for this container (seccomp)")
+		assert.Equal(t, connected, w.boxes[ctrID].joined, out)
+		if !connected {
+			require.Error(t, err)
+			assert.False(t, w.ran("token", "create"))
+			assert.False(t, w.sawCall("exec"))
+		} else {
+			require.NoError(t, err, out)
+		}
+	}
+}
+
+func TestSetupDevContainerRefusesAContainerThatMountsKeylatchsState(t *testing.T) {
+	cfg := t.TempDir()
+	for name, src := range map[string]string{"the state": cfg, "above it": filepath.Dir(cfg), "below it": filepath.Join(cfg, "docker")} {
+		w := newAttachWorld(t, &ctr{name: "app", mounts: []map[string]string{{"Type": "bind", "Source": src, "Destination": "/mnt/x"}}})
+		attachFixture(t, w)
+		t.Setenv("KEYLATCH_CONFIG_DIR", cfg)
+		_, _, err := caRun(t, strings.NewReader(""), "setup", "docker", "--agent", "app")
+		require.Error(t, err, name)
+		assert.False(t, w.sawCall("exec"), name)
+		assert.False(t, w.sawCall("network"), name)
+	}
+}
+
+func TestSetupDevContainerBudgetHoldsWithEveryQuestionAsked(t *testing.T) {
+	w := newAttachWorld(t, &ctr{name: "app", secOpt: []string{"seccomp=unconfined"}})
+	project := attachFixture(t, w)
+	w.folderOf[ctrID] = filepath.Dir(project)
+	st, err := dockerStack()
+	require.NoError(t, err)
+	st.Docker = w
+	screen := &countingScreen{choice: "yes"}
+	at := &dockersetup.Attach{Stack: st, Folder: project, Next: "keylatch setup devcontainer"}
+	res := onboarding.Run(context.Background(), attachPlan(at, st, screen, io.Discard), screen)
+	require.Equal(t, onboarding.StateFinished, res.State, "%+v", res.Failed)
+	// The folder, the safety checks, and the "yes" for the pass that Docker asks.
+	assert.Equal(t, 2, screen.asks)
+	assert.Zero(t, screen.secrets)
 }

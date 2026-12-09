@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -53,13 +55,15 @@ type attachWorld struct {
 	*fakeDocker
 	boxes   []box
 	listing string
+	// probe is what Keylatch's own request answers; where is what a container says about its home.
+	probe, where, pass string
 	// exec answers a docker exec, by the script it runs.
 	exec func(args []string, stdin []byte) ([]byte, error)
 }
 
 func newAttachWorld(t *testing.T, boxes ...box) (*attachWorld, *Attach) {
 	t.Helper()
-	w := &attachWorld{boxes: boxes}
+	w := &attachWorld{boxes: boxes, probe: "200", pass: canary + "\n", where: "/home/vscode\n/home/vscode/.bashrc\n"}
 	w.fakeDocker = &fakeDocker{on: func(args []string, stdin []byte) ([]byte, error) {
 		switch args[0] {
 		case "inspect":
@@ -73,8 +77,16 @@ func newAttachWorld(t *testing.T, boxes ...box) (*attachWorld, *Attach) {
 		case "ps":
 			return []byte(w.listing), nil
 		case "cp":
-			return tarOf(t, "agent", []byte(canary+"\n")), nil
+			return tarOf(t, "agent", []byte(w.pass)), nil
+		case "run":
+			return []byte(w.probe), nil
 		case "exec":
+			if args[len(args)-1] == "" {
+				return nil, nil
+			}
+			if strings.Contains(args[len(args)-1], `printf '%s\n%s\n' "$h" "$p"`) {
+				return []byte(w.where), nil
+			}
 			if w.exec != nil {
 				return w.exec(args, stdin)
 			}
@@ -83,6 +95,7 @@ func newAttachWorld(t *testing.T, boxes ...box) (*attachWorld, *Attach) {
 	}}
 	st := newStack(t, w.fakeDocker)
 	st.subnet = netip.MustParsePrefix("172.30.4.0/24")
+	st.vault = Bitwarden
 	return w, &Attach{Stack: st, Folder: "/home/me/my-app", Next: "keylatch setup devcontainer"}
 }
 
@@ -307,13 +320,23 @@ func (p *pickAsker) Ask(_ context.Context, _ string, choices []string) (string, 
 }
 func (p *pickAsker) Secret(context.Context, string) (string, error) { return "", errors.New("no") }
 
+// execCall is the call that ran the install script, the one that sent the pass.
 func execCall(w *attachWorld) *call {
 	for i := range w.calls {
-		if w.calls[i].args[0] == "exec" {
+		if w.calls[i].args[0] == "exec" && strings.Contains(w.calls[i].args[len(w.calls[i].args)-1], "KEYLATCH_BLOCK") {
 			return &w.calls[i]
 		}
 	}
 	return nil
+}
+
+func execCount(w *attachWorld) (n int) {
+	for _, c := range w.calls {
+		if c.args[0] == "exec" {
+			n++
+		}
+	}
+	return n
 }
 
 func TestTheUserIsTheContainersOwn(t *testing.T) {
@@ -537,15 +560,7 @@ func TestReachesDocker(t *testing.T) {
 func TestAPassThatCouldBreakOutOfACurlConfigLineIsNotDelivered(t *testing.T) {
 	for _, tok := range []string{"a\"b", "a b", "a\\b"} {
 		w, a := newAttachWorld(t, newBox(boxID, "c"))
-		w.on = func(args []string, _ []byte) ([]byte, error) {
-			switch args[0] {
-			case "inspect":
-				return json.Marshal(newBox(boxID, "c"))
-			case "cp":
-				return tarOf(t, "agent", []byte(tok)), nil
-			}
-			return nil, nil
-		}
+		w.pass = tok
 		a.Agent = "c"
 		ctx := context.Background()
 		if err := a.Find(ctx); err != nil {
@@ -555,7 +570,350 @@ func TestAPassThatCouldBreakOutOfACurlConfigLineIsNotDelivered(t *testing.T) {
 			t.Errorf("%q: err = %v", tok, err)
 		}
 		if execCall(w) != nil {
-			t.Errorf("%q: exec ran", tok)
+			t.Errorf("%q: the pass was sent", tok)
 		}
+	}
+}
+
+func findAgent(t *testing.T, b box) (*attachWorld, *Attach, error) {
+	t.Helper()
+	w, a := newAttachWorld(t, b)
+	a.Agent = "c"
+	return w, a, a.Find(context.Background())
+}
+
+func TestMountsOfKeylatchsOwnStateAreRefused(t *testing.T) {
+	root := t.TempDir()
+	state := root + "/home/me/.config/keylatch"
+	project := root + "/home/me/project"
+	for _, d := range []string{state + "/docker", project, root + "/elsewhere"} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(state, root+"/elsewhere/link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root+"/home/me", root+"/elsewhere/homelink"); err != nil {
+		t.Fatal(err)
+	}
+	for name, src := range map[string]string{
+		"the state":          state,
+		"below the state":    state + "/docker",
+		"the home folder":    root + "/home/me",
+		"the config folder":  root + "/home/me/.config",
+		"a link to it":       root + "/elsewhere/link",
+		"a link to the home": root + "/elsewhere/homelink",
+		"/home":              "/home",
+		"/Users":             "/Users",
+		"/root":              "/root",
+		"/etc":               "/etc",
+		"/dev":               "/dev",
+		"/proc/1":            "/proc/1",
+		"/sys/kernel":        "/sys/kernel",
+		"/boot":              "/boot",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, a := newAttachWorld(t, newBox(boxID, "c").mount("", src, "/mnt/x"))
+			a.Stack.Protected = []string{state}
+			a.Agent = "c"
+			if err := a.Find(context.Background()); !errors.Is(err, onboarding.ErrContainerControlsDocker) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+	t.Run("the project is fine", func(t *testing.T) {
+		_, a := newAttachWorld(t, newBox(boxID, "c").mount("", project, "/workspaces/p").mount("", "/etc/ssl/certs", "/certs").mount("", "/dev/shm", "/dev/shm"))
+		a.Stack.Protected = []string{state}
+		a.Agent = "c"
+		if err := a.Find(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestMoreHostConfigIsRefused(t *testing.T) {
+	for name, b := range map[string]box{
+		"cgroup namespace": newBox(boxID, "c").host("CgroupnsMode", "host"),
+		"uts namespace":    newBox(boxID, "c").host("UTSMode", "host"),
+		"network of other": newBox(boxID, "c").host("NetworkMode", "container:abc"),
+		"ipc of other":     newBox(boxID, "c").host("IpcMode", "container:abc"),
+		"pid of other":     newBox(boxID, "c").host("PidMode", "container:abc"),
+		"device rules":     newBox(boxID, "c").host("DeviceCgroupRules", []string{"c *:* rwm"}),
+		"nvidia runtime":   newBox(boxID, "c").host("Runtime", "nvidia"),
+		"net admin":        newBox(boxID, "c").host("CapAdd", []string{"NET_ADMIN"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := findAgent(t, b); !errors.Is(err, onboarding.ErrContainerControlsDocker) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+	for _, rt := range []string{"", "runc", "runsc", "kata-runtime", "kata"} {
+		if _, _, err := findAgent(t, newBox(boxID, "c").host("Runtime", rt)); err != nil {
+			t.Errorf("runtime %q refused: %v", rt, err)
+		}
+	}
+}
+
+func TestTurnedOffConfinementIsAskedAboutNotRefused(t *testing.T) {
+	ctx := context.Background()
+	b := newBox(boxID, "c").host("SecurityOpt", []string{"seccomp=unconfined", "apparmor:unconfined"})
+	_, a, err := findAgent(t, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Protected(ctx); !errors.Is(err, onboarding.ErrContainerWeak) {
+		t.Fatalf("err = %v", err)
+	}
+	no := &pickAsker{answer: "no"}
+	if err := a.ConfirmWeak(ctx, no); !errors.Is(err, onboarding.ErrContainerDeclined) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := a.Protected(ctx); err == nil {
+		t.Fatal("declined, yet allowed")
+	}
+	ask := &pickAsker{answer: " YES "}
+	if err := a.ConfirmWeak(ctx, ask); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Protected(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(a.weakened(), ","); got != "seccomp,AppArmor" {
+		t.Fatalf("weakened = %s", got)
+	}
+	for _, opt := range []string{"systempaths=unconfined", "label=disable", "label:disable"} {
+		_, a, _ := findAgent(t, newBox(boxID, "c").host("SecurityOpt", []string{opt}))
+		if len(a.weakened()) != 1 {
+			t.Errorf("%s not noticed", opt)
+		}
+	}
+	_, a, _ = findAgent(t, newBox(boxID, "c").host("SecurityOpt", []string{"no-new-privileges", "seccomp=profile.json"}))
+	if len(a.weakened()) != 0 {
+		t.Fatal("a custom profile is not an off switch")
+	}
+}
+
+func TestEachContainerHasAPassOfItsOwnThatSurvivesARebuild(t *testing.T) {
+	actor := func(id, name, folder string) string {
+		_, a := newAttachWorld(t, newBox(id, name))
+		a.info = &inspected{ID: id, Name: "/" + name}
+		a.folder = folder
+		return a.Actor()
+	}
+	a1 := actor(boxID, "web", "")
+	if a1 != actor(otherID, "web", "") {
+		t.Fatal("a rebuilt container has a new actor")
+	}
+	if a1 == actor(boxID, "db", "") {
+		t.Fatal("two containers share an actor")
+	}
+	d1 := actor(boxID, "x-1", "/home/me/my-app")
+	if d1 != actor(otherID, "y-2", "/home/me/my-app") || d1 == actor(boxID, "x-1", "/home/me/other") {
+		t.Fatal("a dev container is named by its folder")
+	}
+	for _, s := range []string{a1, d1, actor(boxID, "-- weird NAME!!", ""), actor(boxID, strings.Repeat("a", 90), ""), actor(boxID, "!!!", "")} {
+		if !actorRE.MatchString(s) {
+			t.Errorf("%q is not a valid actor", s)
+		}
+	}
+	if actor(boxID, "web", "") == "docker-agents" {
+		t.Fatal("shares the pass of setup docker")
+	}
+
+	w, a := newAttachWorld(t, newBox(boxID, "web"))
+	a.Agent = "web"
+	if err := a.Find(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.PassCreate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	last := w.calls[len(w.calls)-1].args
+	if !contains(last, a.Actor()) || !contains(last, "/tokens/t/"+a.Actor()) || contains(last, "docker-agents") {
+		t.Fatalf("create = %v", last)
+	}
+}
+
+func TestADevContainerOfAnotherFolderNeedsAYes(t *testing.T) {
+	ctx := context.Background()
+	w, a := newAttachWorld(t, newBox(boxID, "x"))
+	a.Folder = "/home/me/mono/app"
+	w.list(boxID + "\tx\t/home/me/mono")
+	if err := a.Find(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.FolderChecked(ctx); !errors.Is(err, onboarding.ErrContainerFolder) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := a.ConfirmFolder(ctx, &pickAsker{answer: ""}); !errors.Is(err, onboarding.ErrContainerDeclined) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := a.ConfirmFolder(ctx, &pickAsker{answer: "yes"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.FolderChecked(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The folder itself, and a container named by hand, need no question.
+	w, a = newAttachWorld(t, newBox(boxID, "x"))
+	w.list(boxID + "\tx\t/home/me/my-app")
+	_ = a.Find(ctx)
+	if err := a.FolderChecked(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, a, _ = findAgent(t, newBox(boxID, "c"))
+	if err := a.FolderChecked(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDescribeNamesTheContainerItsImageAndItsShortID(t *testing.T) {
+	_, a, err := findAgent(t, newBox(boxID, "c").config("Image", "mcr.microsoft.com/devcontainers/go:1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Describe(); got != `container "c", image "mcr.microsoft.com/devcontainers/go:1", id aaaaaaaaaaaa` {
+		t.Fatal(got)
+	}
+}
+
+func TestAFileOfThisComputerWhereThePassWouldGoRefusesTheContainer(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		b    box
+		want bool
+	}{
+		"home bind":       {newBox(boxID, "c").mount("", "/srv/h", "/home/vscode"), true},
+		"home parent":     {newBox(boxID, "c").mount("", "/srv/h", "/home"), true},
+		"config bind":     {newBox(boxID, "c").mount("", "/srv/h", "/home/vscode/.config"), true},
+		"state bind":      {newBox(boxID, "c").mount("", "/srv/h", "/home/vscode/.config/keylatch"), true},
+		"profile bind":    {newBox(boxID, "c").mount("", "/srv/h/rc", "/home/vscode/.bashrc"), true},
+		"project bind":    {newBox(boxID, "c").mount("", "/srv/p", "/workspaces/p"), false},
+		"other home file": {newBox(boxID, "c").mount("", "/srv/h/gitconfig", "/home/vscode/.gitconfig"), false},
+		"home volume":     {newBox(boxID, "c").mount("vscode-home", "", "/home/vscode"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, a, err := findAgent(t, tc.b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = a.Connect(ctx)
+			if tc.want != errors.Is(err, onboarding.ErrContainerHostFolder) {
+				t.Fatalf("err = %v", err)
+			}
+			if tc.want && execCall(w) != nil {
+				t.Fatal("the pass was sent")
+			}
+			if !tc.want && err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestALinkThatLeadsOutOfTheHomeIsNotWrittenThrough(t *testing.T) {
+	script := (&Attach{Stack: &Stack{subnet: netip.MustParsePrefix("172.30.4.0/24")}}).installScript()
+	for _, want := range []string{`[ ! -L "$f" ] || exit 5`, `"$h/.config" "$d" "$d/token" "$p"`, `pwd -P`, `case $r in "$h"/*) ;; *) exit 5 ;; esac`, "set -C"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+	w, a, _ := findAgent(t, newBox(boxID, "c"))
+	w.exec = func([]string, []byte) ([]byte, error) {
+		return nil, &ExitError{Err: exitWith(t, 5)}
+	}
+	if err := a.Connect(context.Background()); !errors.Is(err, onboarding.ErrContainerLink) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func exitWith(t *testing.T, code int) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+	if err == nil {
+		t.Fatal("sh did not fail")
+	}
+	return err
+}
+
+func TestWhatTheContainerSaysIsCappedTimedAndChecked(t *testing.T) {
+	ctx := context.Background()
+	t.Run("every script has a time limit", func(t *testing.T) {
+		w, a, _ := findAgent(t, newBox(boxID, "c"))
+		_ = a.Connect(ctx)
+		_ = a.Try(ctx)
+		n := 0
+		for _, c := range w.calls {
+			if c.args[0] == "exec" {
+				n++
+				if !c.limited {
+					t.Errorf("an exec has no time limit")
+				}
+			}
+		}
+		if n < 2 {
+			t.Fatal("no exec ran")
+		}
+	})
+	t.Run("a long reply", func(t *testing.T) {
+		w, a, _ := findAgent(t, newBox(boxID, "c").joined("keylatch-test_agents"))
+		w.exec = func([]string, []byte) ([]byte, error) { return []byte(strings.Repeat("x", maxReply+1)), nil }
+		if err := a.Connected(ctx); !errors.Is(err, onboarding.ErrContainerDeliver) {
+			t.Fatalf("err = %v", err)
+		}
+		if err := a.Try(ctx); !errors.Is(err, onboarding.ErrDockerTryFailed) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("a malformed home", func(t *testing.T) {
+		for _, where := range []string{"", "/home/x\n", "/home/x\n/y\n/z\n", "home\n/y\n", "/h\n\x1b[31m\n", "/h\nrel\n"} {
+			w, a, _ := findAgent(t, newBox(boxID, "c"))
+			w.where = where
+			if err := a.Connect(ctx); !errors.Is(err, onboarding.ErrContainerDeliver) {
+				t.Errorf("%q: err = %v", where, err)
+			}
+			if execCall(w) != nil {
+				t.Errorf("%q: the pass was sent", where)
+			}
+		}
+	})
+	t.Run("only three digits are a status", func(t *testing.T) {
+		for _, out := range []string{"2000", "20", "OK", "200\n200", "200 "} {
+			w, a, _ := findAgent(t, newBox(boxID, "c"))
+			w.exec = func([]string, []byte) ([]byte, error) { return []byte(out), nil }
+			if err := a.Try(ctx); out != "200 " && !errors.Is(err, onboarding.ErrDockerTryFailed) {
+				t.Errorf("%q: err = %v", out, err)
+			}
+		}
+	})
+}
+
+func TestTheGatewayHasToAcceptThePassEvenIfTheContainerSays200(t *testing.T) {
+	w, a, _ := findAgent(t, newBox(boxID, "c"))
+	w.exec = func([]string, []byte) ([]byte, error) { return []byte("200"), nil }
+	w.probe = "401"
+	if err := a.Try(context.Background()); !errors.Is(err, onboarding.ErrDockerTryFailed) {
+		t.Fatalf("err = %v", err)
+	}
+	w.probe = "200"
+	if err := a.Try(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range w.calls {
+		if c.args[0] == "run" && !contains(c.args, a.Stack.Network()) {
+			t.Fatal("the request did not come from the agents' network")
+		}
+	}
+}
+
+func TestOutputIsCapped(t *testing.T) {
+	var c capped
+	if _, err := c.Write(make([]byte, maxOutput)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Write([]byte{1}); !errors.Is(err, errTooMuch) {
+		t.Fatalf("err = %v", err)
 	}
 }

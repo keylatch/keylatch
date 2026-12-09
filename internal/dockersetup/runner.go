@@ -46,8 +46,8 @@ type Exec struct{}
 func (Exec) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = stdin
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
+	out, errb := &capped{}, &capped{}
+	cmd.Stdout, cmd.Stderr = out, errb
 	if err := cmd.Run(); err != nil {
 		return nil, &ExitError{Stderr: strings.TrimSpace(errb.String()), Err: err}
 	}
@@ -62,6 +62,23 @@ func (Exec) Terminal(ctx context.Context, args ...string) error {
 		return &ExitError{Err: err}
 	}
 	return nil
+}
+
+// maxOutput is the most docker may write to one stream. What a container
+// prints is not trusted, and a flood must not fill this computer's memory.
+const maxOutput = 16 << 20
+
+var errTooMuch = errors.New("docker wrote more output than Keylatch accepts")
+
+// capped is a buffer that fails the write that would pass maxOutput, which
+// stops the command.
+type capped struct{ bytes.Buffer }
+
+func (c *capped) Write(p []byte) (int, error) {
+	if c.Len()+len(p) > maxOutput {
+		return 0, errTooMuch
+	}
+	return c.Buffer.Write(p)
 }
 
 func notInstalled(err error) bool { return errors.Is(err, exec.ErrNotFound) }

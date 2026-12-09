@@ -45,8 +45,9 @@ a file on this computer. Run it again at any time: it skips what is done.
 With --agent, connect a container that is already running instead: it joins
 Keylatch's network, gets a pass in a file only its user can read and one marked
 block in that user's shell profile, and sends a test request from inside. A
-container that can control Docker is refused. The pass lasts 1 hour; after
-that, requests from the container are refused until you run the command again.`,
+container that can control Docker is refused. Each container gets a pass of its
+own, good for ` + dockersetup.PassLife + ` from when it was made; after that, requests from
+the container are refused until you run the command again.`,
 		Example: `  keylatch setup docker
   keylatch setup docker --agent my-agent`,
 		Args: cobra.NoArgs,
@@ -69,14 +70,33 @@ func dockerStack() (*dockersetup.Stack, error) {
 	if !dockerProjectRE.MatchString(project) || !dockerImageRE.MatchString(image) || (probe != "" && !dockerImageRE.MatchString(probe)) {
 		return nil, onboarding.ErrSetupFlag.With(errors.New("a KEYLATCH_DOCKER_ variable is not valid"))
 	}
+	cfg := paths.ConfigDir(llmcontext.DefaultLookup)
 	return &dockersetup.Stack{
-		Dir:     filepath.Join(paths.ConfigDir(llmcontext.DefaultLookup), "docker"),
-		Project: project,
-		Image:   image,
-		Docker:  dockerRunner,
+		Dir:       filepath.Join(cfg, "docker"),
+		Protected: protectedFolders(cfg),
+		Project:   project,
+		Image:     image,
+		Docker:    dockerRunner,
 
 		ProbeImage: probe,
 	}, nil
+}
+
+// protectedFolders are the folders on this computer that hold Keylatch's own
+// state; a container that mounts one, or a folder above or below one, is refused.
+func protectedFolders(config string) []string {
+	out := append([]string{config}, paths.BrokerStateRoots()...)
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, rel := range []string{".keylatch", ".config/keylatch", ".local/share/keylatch", ".local/state/keylatch", "Library/Application Support/keylatch"} {
+			out = append(out, filepath.Join(home, rel))
+		}
+	}
+	for _, env := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
+		if v := os.Getenv(env); v != "" {
+			out = append(out, filepath.Join(v, "keylatch"))
+		}
+	}
+	return out
 }
 
 func runSetupDocker(c *cobra.Command, _ []string) error {
@@ -111,7 +131,7 @@ func runSetupDocker(c *cobra.Command, _ []string) error {
 			"  keylatch setup devcontainer\n"+
 			"To connect something else by hand:\n"+
 			"  address:  %s, from a container on the Docker network %s\n"+
-			"  token:    the file %s in the Docker volume %s, good for 1 hour\n"+
+			"  token:    the file %s in the Docker volume %s, good for "+dockersetup.PassLife+"\n"+
 			"How an agent uses them is in docs/guides/docker.md.\n",
 			st.Address(), st.Network(), st.PassFile(), st.PassVolume())
 		return nil

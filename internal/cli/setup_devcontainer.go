@@ -27,8 +27,9 @@ a test request from inside the container. It changes nothing in your project,
 so teammates without Keylatch are not affected.
 
 Start the dev container as usual first. After you rebuild it, run this again.
-The pass lasts 1 hour; once it has expired, requests from the container are
-refused until you run this command again. A container that can control
+Each container gets a pass of its own. It lasts ` + dockersetup.PassLife + ` from when it was made; once it
+has expired, requests from the container are refused until you run this command
+again. A container that can control
 Docker is refused.`,
 		Example: `  keylatch setup devcontainer`,
 		Args:    cobra.NoArgs,
@@ -78,8 +79,9 @@ func runSetupAttach(c *cobra.Command, agent string) error {
 		fmt.Fprint(out, "\nFinished. Open a new terminal in the container.\n"+
 			"After you rebuild the container, run this command again.\n")
 		if exp, err := at.PassExpires(ctx); err == nil {
-			fmt.Fprintf(out, "The pass works until %s, one hour after it was made. After that, requests from the container\n"+
-				"are refused until you run this command again; it asks you to type \"yes\" for a new pass.\n", exp.Local().Format("15:04"))
+			fmt.Fprintf(out, "This container has a pass of its own. It works until %s, %s after it was made.\n"+
+				"After that, requests from the container are refused until you run this command again;\n"+
+				"it asks you to type \"yes\" for a new pass.\n", exp.Local().Format("15:04"), dockersetup.PassLife)
 		}
 		return nil
 	}
@@ -106,14 +108,17 @@ func attachPlan(at *dockersetup.Attach, st *dockersetup.Stack, screen onboarding
 						return err
 					}
 					screen.Progress(onboarding.MarkOK, "Found "+at.Title())
+					fmt.Fprintf(out, "      %s\n", at.Describe())
 					return nil
 				},
 				Fix: func(ctx context.Context, a onboarding.Asker) error { return at.Choose(ctx, a) }},
+			{ID: "folder", Test: at.FolderChecked, Fix: at.ConfirmFolder},
+			{ID: "protection", Test: at.Protected, Fix: at.ConfirmWeak},
 			{ID: "gateway", Test: at.Ready},
-			{ID: "pass", Test: st.PassLive,
+			{ID: "pass", Test: at.PassLive,
 				Fix: func(ctx context.Context, _ onboarding.Asker) error {
-					fmt.Fprintln(out, "\nLet agents in this container use OpenRouter for 1 hour?")
-					return st.CreatePass(ctx)
+					fmt.Fprintf(out, "\nLet this container use OpenRouter for %s?\n", dockersetup.PassLife)
+					return at.PassCreate(ctx)
 				}},
 			{ID: "connected", OK: "Connected it to Keylatch", Test: at.Connected,
 				Fix: func(ctx context.Context, _ onboarding.Asker) error { return at.Connect(ctx) }},

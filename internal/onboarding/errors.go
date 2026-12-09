@@ -126,6 +126,11 @@ var (
 	ErrContainerConnect        = newError("container_connect", "Keylatch could not connect the container to its network.", "keylatch setup docker --agent <container>")
 	ErrContainerDeliver        = newError("container_deliver", "Keylatch could not put the pass in the container. Its user needs a home folder it can write to.", "keylatch setup docker --agent <container>")
 	ErrContainerNoCurl         = newError("container_no_curl", "The container has no curl, so Keylatch could not send the test request from inside. Install curl in it, then run this again.", "keylatch setup docker --agent <container>")
+	ErrContainerLink           = newError("container_link", "A file Keylatch must write in the container is a link that leads elsewhere, so Keylatch did not write it.", "keylatch setup docker --agent <container>")
+	ErrContainerHostFolder     = newError("container_host_folder", "A folder of your computer is mounted where Keylatch would put the pass, so the pass would end up on your computer's disk.", "keylatch setup docker --agent <container>")
+	ErrContainerFolder         = newError("container_folder", "This dev container belongs to another folder than this one.", "keylatch setup devcontainer")
+	ErrContainerWeak           = newError("container_weak", "Docker's safety checks are turned off for this container.", "keylatch setup docker --agent <container>")
+	ErrContainerDeclined       = newError("container_declined", "You chose not to connect this container.", "keylatch setup docker --agent <container>")
 	ErrTerminalRequired        = newError("terminal_required", "This command asks you questions, so run it yourself in a terminal.", "keylatch setup docker")
 	ErrInputRequired           = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
@@ -143,6 +148,7 @@ func Catalogue() []*NextStepError {
 		ErrDockerKeyRejected, ErrDockerStart, ErrDockerNoToken, ErrDockerTryFailed, ErrTerminalRequired, ErrCancelled,
 		ErrAttachGateway, ErrContainerNone, ErrDevContainerNone, ErrDevContainerSeveral, ErrContainerControlsDocker,
 		ErrContainerUser, ErrContainerConnect, ErrContainerDeliver, ErrContainerNoCurl,
+		ErrContainerLink, ErrContainerHostFolder, ErrContainerFolder, ErrContainerWeak, ErrContainerDeclined,
 		ErrKeyRequired, ErrRequestInvalid,
 		ErrAdminRequired, ErrTryPolicy, ErrTryNotRunnable, ErrBrokerBusy, ErrBrokerCooldown, ErrTryBusy,
 		ErrVaultAlreadySet, ErrConnectReplace, ErrConnectRetry,

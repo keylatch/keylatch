@@ -368,8 +368,28 @@
       "next": "keylatch setup docker --agent <container>"
     },
     {
+      "code": "container_declined",
+      "message": "You chose not to connect this container.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
       "code": "container_deliver",
       "message": "Keylatch could not put the pass in the container. Its user needs a home folder it can write to.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_folder",
+      "message": "This dev container belongs to another folder than this one.",
+      "next": "keylatch setup devcontainer"
+    },
+    {
+      "code": "container_host_folder",
+      "message": "A folder of your computer is mounted where Keylatch would put the pass, so the pass would end up on your computer's disk.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_link",
+      "message": "A file Keylatch must write in the container is a link that leads elsewhere, so Keylatch did not write it.",
       "next": "keylatch setup docker --agent <container>"
     },
     {
@@ -385,6 +405,11 @@
     {
       "code": "container_user",
       "message": "Keylatch could not tell which user works in the container.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_weak",
+      "message": "Docker's safety checks are turned off for this container.",
       "next": "keylatch setup docker --agent <container>"
     },
     {

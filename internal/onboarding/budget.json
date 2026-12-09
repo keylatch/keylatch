@@ -9,7 +9,7 @@
     },
     "devcontainer": {
       "commands": 1,
-      "decisions": 2,
+      "decisions": 3,
       "file_edits": 0,
       "browser_presses": 0,
       "hidden_pastes": {}

@@ -29,14 +29,17 @@ type fakeDocker struct {
 type call struct {
 	args  []string
 	stdin []byte
+	// limited is set when the call had a time limit.
+	limited bool
 }
 
-func (f *fakeDocker) Output(_ context.Context, stdin io.Reader, args ...string) ([]byte, error) {
+func (f *fakeDocker) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	var in []byte
 	if stdin != nil {
 		in, _ = io.ReadAll(stdin)
 	}
-	f.calls = append(f.calls, call{args, in})
+	_, limited := ctx.Deadline()
+	f.calls = append(f.calls, call{args, in, limited})
 	if f.on == nil {
 		return nil, nil
 	}

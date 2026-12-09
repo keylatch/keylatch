@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ const (
 // DefaultProbeImage sends the test request from a container of its own, on the
 // same network as the agents. Pinned by digest.
 const DefaultProbeImage = "docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69"
+
+var actorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 
 // containerUID owns the files the gateway container reads and writes.
 const containerUID = 65532
@@ -47,6 +50,9 @@ const (
 	minLife = 10 * time.Minute
 )
 
+// PassLife is how long a pass lasts, as the screens say it.
+const PassLife = "1 hour"
+
 // Stack is the gateway in Docker: where its recipe is written, what it is
 // called and how to reach docker.
 type Stack struct {
@@ -59,6 +65,9 @@ type Stack struct {
 	// ProbeImage sends the test request. Empty means DefaultProbeImage.
 	ProbeImage string
 	Docker     Runner
+	// Protected lists folders of this computer that hold Keylatch's own state.
+	// A container that mounts one, or a folder above or below one, is refused.
+	Protected []string
 	// Addrs lists the addresses of this computer's network interfaces.
 	Addrs func() ([]netip.Prefix, error)
 	// Now is the clock. Nil means time.Now.
@@ -266,8 +275,15 @@ func (s *Stack) Start(ctx context.Context) error {
 }
 
 // PassLive checks that the agents' pass exists and has time left.
-func (s *Stack) PassLive(ctx context.Context) error {
-	tok, err := s.readPass(ctx)
+func (s *Stack) PassLive(ctx context.Context) error { return s.passLive(ctx, passFile) }
+
+// PassLiveFor checks the pass of one actor.
+func (s *Stack) PassLiveFor(ctx context.Context, actor string) error {
+	return s.passLive(ctx, "t/"+actor)
+}
+
+func (s *Stack) passLive(ctx context.Context, file string) error {
+	tok, err := s.readPassFile(ctx, file)
 	if err != nil {
 		return onboarding.ErrDockerNoToken.With(err)
 	}
@@ -281,10 +297,22 @@ func (s *Stack) PassLive(ctx context.Context) error {
 
 // CreatePass makes the pass in the gateway container. The container asks the
 // person to type "yes" on the person's own terminal.
-func (s *Stack) CreatePass(ctx context.Context) error {
-	args := append(s.composeArgs(), "exec", service, "/keylatch", "gateway", "token", "create", passActor,
+func (s *Stack) CreatePass(ctx context.Context) error { return s.createPass(ctx, passActor, passFile) }
+
+// CreatePassFor makes a pass of its own for one actor, so it can be revoked
+// alone. The actor must be a name made of lower-case letters, digits, dots,
+// dashes and underscores.
+func (s *Stack) CreatePassFor(ctx context.Context, actor string) error {
+	if !actorRE.MatchString(actor) {
+		return onboarding.ErrDockerNoToken
+	}
+	return s.createPass(ctx, actor, "t/"+actor)
+}
+
+func (s *Stack) createPass(ctx context.Context, actor, file string) error {
+	args := append(s.composeArgs(), "exec", service, "/keylatch", "gateway", "token", "create", actor,
 		"--allow", "openrouter.models.list", "--allow", "openrouter.chat.completion",
-		"--ttl", passTTL, "--quiet", "--out", tokensDir+"/"+passFile)
+		"--ttl", passTTL, "--quiet", "--out", tokensDir+"/"+file)
 	if err := s.Docker.Terminal(ctx, args...); err != nil {
 		return onboarding.ErrDockerNoToken.With(err)
 	}
@@ -294,8 +322,10 @@ func (s *Stack) CreatePass(ctx context.Context) error {
 // Try asks OpenRouter for its models through the gateway, from a container of
 // its own on the agents' network, calling the gateway by its address. The pass
 // goes in on standard input.
-func (s *Stack) Try(ctx context.Context) error {
-	tok, err := s.readPass(ctx)
+func (s *Stack) Try(ctx context.Context) error { return s.try(ctx, passFile) }
+
+func (s *Stack) try(ctx context.Context, file string) error {
+	tok, err := s.readPassFile(ctx, file)
 	if err != nil {
 		return onboarding.ErrDockerNoToken.With(err)
 	}
@@ -320,8 +350,8 @@ func (s *Stack) Try(ctx context.Context) error {
 	return nil
 }
 
-func (s *Stack) readPass(ctx context.Context) ([]byte, error) {
-	tok, err := s.copyOut(ctx, s.volume("tokens"), tokensDir, passFile)
+func (s *Stack) readPassFile(ctx context.Context, file string) ([]byte, error) {
+	tok, err := s.copyOut(ctx, s.volume("tokens"), tokensDir, file)
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,8 @@ package dockersetup
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,11 +38,12 @@ var (
 )
 
 // riskyCaps are capabilities that let a process in the container reach the
-// computer or other containers, not only itself. SYS_PTRACE and NET_ADMIN are
-// not here: dev container templates add them, and without the host's process
-// or network space they stay inside the container.
+// computer or other containers, not only itself. NET_ADMIN is here because the
+// container shares a network with other containers and could change how they
+// are reached. SYS_PTRACE is not: dev container templates add it, and without
+// the computer's process space it reaches only the container's own processes.
 var riskyCaps = map[string]bool{
-	"ALL": true, "SYS_ADMIN": true, "SYS_MODULE": true, "SYS_RAWIO": true, "SYS_BOOT": true,
+	"ALL": true, "NET_ADMIN": true, "SYS_ADMIN": true, "SYS_MODULE": true, "SYS_RAWIO": true, "SYS_BOOT": true,
 	"DAC_READ_SEARCH": true, "SYS_TIME": true, "MAC_ADMIN": true, "MAC_OVERRIDE": true,
 	"BPF": true, "PERFMON": true, "SYSLOG": true,
 }
@@ -52,17 +55,23 @@ type inspected struct {
 	State  struct{ Running bool }
 	Config struct {
 		User   string
+		Image  string
 		Env    []string
 		Labels map[string]string
 	}
 	HostConfig struct {
-		Privileged  bool
-		PidMode     string
-		NetworkMode string
-		IpcMode     string
-		UsernsMode  string
-		CapAdd      []string
-		Devices     []json.RawMessage
+		Privileged        bool
+		PidMode           string
+		NetworkMode       string
+		IpcMode           string
+		UsernsMode        string
+		UTSMode           string
+		CgroupnsMode      string
+		Runtime           string
+		CapAdd            []string
+		SecurityOpt       []string
+		Devices           []json.RawMessage
+		DeviceCgroupRules []string
 	}
 	Mounts []struct {
 		Type        string
@@ -75,7 +84,11 @@ type inspected struct {
 	}
 }
 
-type candidate struct{ id, name, folder string }
+type candidate struct {
+	id, name, folder string
+	// exact is set when the label names the person's own folder, not one above it.
+	exact bool
+}
 
 // Attach connects one running container to the gateway: it joins the
 // container to the agents' network, puts the pass in a file only the
@@ -99,6 +112,12 @@ type Attach struct {
 	info *inspected
 	// title is what the screen calls the container.
 	title string
+	// folder is the label's folder, empty for a container named by --agent.
+	folder string
+	// exact, confirmed and accepted say that the label names this very folder,
+	// that the person confirmed or picked it, and that the person accepted its
+	// weakened confinement.
+	exact, confirmed, accepted bool
 }
 
 func (a *Attach) fail(e *onboarding.NextStepError, cause error) error {
@@ -149,7 +168,7 @@ func (a *Attach) find(ctx context.Context) error {
 			if !containerNameRE.MatchString(a.Agent) {
 				return a.fail(onboarding.ErrContainerNone, nil)
 			}
-			a.ref, a.title = a.Agent, `the container "`+a.Agent+`"`
+			a.ref, a.title, a.folder = a.Agent, `the container "`+a.Agent+`"`, ""
 		} else {
 			if err := a.lookup(ctx); err != nil {
 				return err
@@ -184,6 +203,7 @@ func (a *Attach) Choose(ctx context.Context, ask onboarding.Asker) error {
 	for _, c := range a.cands {
 		if c.name == got {
 			a.use(c)
+			a.confirmed = true
 			return nil
 		}
 	}
@@ -191,7 +211,7 @@ func (a *Attach) Choose(ctx context.Context, ask onboarding.Asker) error {
 }
 
 func (a *Attach) use(c candidate) {
-	a.ref = c.id
+	a.ref, a.folder, a.exact = c.id, c.folder, c.exact
 	a.title = `the dev container for "` + filepath.Base(c.folder) + `"`
 }
 
@@ -215,11 +235,12 @@ func (a *Attach) lookup(ctx context.Context) error {
 			continue
 		}
 		folder := filepath.Clean(f[2])
-		depth := -1
+		depth, exact := -1, false
 		for _, h := range here {
 			if within(h, folder) && len(folder) > depth {
 				depth = len(folder)
 			}
+			exact = exact || h == folder
 		}
 		if depth < 0 || depth < best {
 			continue
@@ -227,7 +248,7 @@ func (a *Attach) lookup(ctx context.Context) error {
 		if depth > best {
 			best, a.cands = depth, nil
 		}
-		a.cands = append(a.cands, candidate{id: f[0], name: strings.TrimPrefix(strings.Split(f[1], ",")[0], "/"), folder: folder})
+		a.cands = append(a.cands, candidate{id: f[0], name: strings.TrimPrefix(strings.Split(f[1], ",")[0], "/"), folder: folder, exact: exact})
 	}
 	return nil
 }
@@ -268,8 +289,15 @@ func (a *Attach) inspect(ctx context.Context) error {
 // containers or the computer, so Keylatch cannot keep its keys from it.
 func (a *Attach) controlsDocker(in *inspected) bool {
 	h := &in.HostConfig
-	if h.Privileged || h.PidMode == "host" || h.NetworkMode == "host" || h.IpcMode == "host" ||
-		h.UsernsMode == "host" || strings.HasPrefix(h.PidMode, "container:") || len(h.Devices) > 0 {
+	if h.Privileged || len(h.Devices) > 0 || len(h.DeviceCgroupRules) > 0 || weakRuntime[strings.ToLower(h.Runtime)] {
+		return true
+	}
+	for _, mode := range []string{h.PidMode, h.NetworkMode, h.IpcMode} {
+		if mode == "host" || strings.HasPrefix(mode, "container:") {
+			return true
+		}
+	}
+	if h.UsernsMode == "host" || h.UTSMode == "host" || h.CgroupnsMode == "host" {
 		return true
 	}
 	for _, c := range h.CapAdd {
@@ -288,11 +316,80 @@ func (a *Attach) controlsDocker(in *inspected) bool {
 	}
 	for _, m := range in.Mounts {
 		// A named volume's source is a folder Docker made under its own; only a bind names a path of the person's.
-		if m.Name == a.Stack.volume("secrets") || (m.Type != "volume" && reachesDocker(m.Source)) || reachesDocker(m.Destination) {
+		if m.Name == a.Stack.volume("secrets") || (m.Type != "volume" && (reachesDocker(m.Source) || a.reachesState(m.Source))) || reachesDocker(m.Destination) {
 			return true
 		}
 	}
 	return false
+}
+
+// weakRuntime lists container runtimes that give the container more of the
+// computer than the default one. Sandboxing runtimes such as gVisor and Kata
+// give less and are allowed.
+var weakRuntime = map[string]bool{"nvidia": true, "nvidia-container-runtime": true}
+
+// whole are folders that are refused as a mount themselves, and below which
+// anything is allowed; they hold every user's files or the system's.
+var whole = []string{"/home", "/Users", "/root", "/etc", "/dev"}
+
+// tree are folders that are refused with everything below them.
+var tree = []string{"/proc", "/sys", "/boot", "/etc/docker", "/etc/keylatch", "/var/lib/keylatch"}
+
+// reachesState reports a bind source that is, holds or lies under a folder
+// with Keylatch's state, or is one of the system folders that hold it. Links
+// on this computer are followed, so a link cannot hide where it leads.
+func (a *Attach) reachesState(src string) bool {
+	if src == "" {
+		return false
+	}
+	real := func(p string) string {
+		p = filepath.Clean(p)
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	got := []string{filepath.Clean(src), real(src)}
+	for _, g := range got {
+		for _, w := range whole {
+			if g == w {
+				return true
+			}
+		}
+		for _, t := range tree {
+			if within(g, t) {
+				return true
+			}
+		}
+		for _, p := range a.Stack.Protected {
+			for _, pp := range []string{filepath.Clean(p), real(p)} {
+				if within(g, pp) || within(pp, g) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// weakened names the protections Docker applies to a container that are
+// switched off for this one.
+func (a *Attach) weakened() []string {
+	var off []string
+	for _, o := range a.info.HostConfig.SecurityOpt {
+		k, v, _ := strings.Cut(strings.ToLower(strings.Replace(o, ":", "=", 1)), "=")
+		switch {
+		case k == "seccomp" && v == "unconfined":
+			off = append(off, "seccomp")
+		case k == "apparmor" && v == "unconfined":
+			off = append(off, "AppArmor")
+		case k == "systempaths" && v == "unconfined":
+			off = append(off, "the hiding of system files")
+		case k == "label" && v == "disable":
+			off = append(off, "SELinux")
+		}
+	}
+	return off
 }
 
 // reachesDocker reports a path that is the Docker or Podman socket, a folder
@@ -312,7 +409,7 @@ func reachesDocker(p string) bool {
 	return within(p, "/var/lib/docker") || within(p, "/var/lib/containers") || within(p, "/run/podman") || within(p, "/run/docker")
 }
 
-// The script's first part finds the user's home folder, the folder for the
+// The script's first part finds the user's real home folder, the folder for the
 // token and the shell profile. It holds no secret.
 const scriptHead = `set -eu
 umask 077
@@ -322,6 +419,8 @@ s=${pw#*:}
 [ -n "$h" ] || h=${HOME:-}
 case $h in /*) ;; *) exit 3 ;; esac
 [ "$h" != / ] && [ -d "$h" ] || exit 3
+h=$(cd "$h" && pwd -P)
+[ "$h" != / ] || exit 3
 d=$h/.config/keylatch
 case $s in */zsh) p=$h/.zshrc ;; */bash) p=$h/.bashrc ;; *) p=$h/.profile ;; esac
 `
@@ -329,16 +428,33 @@ case $s in */zsh) p=$h/.zshrc ;; */bash) p=$h/.bashrc ;; *) p=$h/.profile ;; esa
 const (
 	beginMark = "# >>> keylatch >>>"
 	endMark   = "# <<< keylatch <<<"
+	// exitLink is what the install script exits with when a file it must write
+	// is a link, or its folder leads out of the user's home.
+	exitLink = 5
 )
 
+// whereScript prints the home folder and the profile the other scripts use.
+func (a *Attach) whereScript() string {
+	return scriptHead + `printf '%s\n%s\n' "$h" "$p"
+`
+}
+
 // installScript reads the pass from standard input into the token file and
-// replaces the marked block in the profile.
+// replaces the marked block in the profile. It writes nothing through a link:
+// a link would send the pass or the block to a file outside the user's home,
+// which can be a file of this computer or of a project.
 func (a *Attach) installScript() string {
 	addr := a.Stack.Address()
-	return scriptHead + `mkdir -p "$d"
-cat > "$d/token.new"
+	return scriptHead + `for f in "$h/.config" "$d" "$d/token" "$p"; do
+  [ ! -L "$f" ] || exit 5
+done
+mkdir -p "$d"
+r=$(cd "$d" && pwd -P)
+case $r in "$h"/*) ;; *) exit 5 ;; esac
+rm -f "$d/token.new" "$p.keylatch.new"
+( set -C; cat > "$d/token.new" )
 mv -f "$d/token.new" "$d/token"
-: > "$p.keylatch.new"
+( set -C; : > "$p.keylatch.new" )
 if [ -f "$p" ]; then
   if grep -qx '` + beginMark + `' "$p" && grep -qx '` + endMark + `' "$p"; then
     sed '/^` + beginMark + `$/,/^` + endMark + `$/d' "$p" > "$p.keylatch.new"
@@ -377,6 +493,20 @@ printf 'header = "Authorization: Bearer %s"\n' "$t" | curl -sS --max-time 30 -o 
 `
 }
 
+const (
+	// maxReply is the most a script may print. A pass is under a kilobyte.
+	maxReply = 4096
+	// execTimeout is how long a script may run. What runs in the container is
+	// not trusted to finish.
+	execTimeout = 60 * time.Second
+)
+
+var (
+	errTooLong = errors.New("the container printed more than expected")
+	pathLineRE = regexp.MustCompile(`^/[^\x00-\x1f]{1,999}$`)
+	codeRE     = regexp.MustCompile(`^[0-9]{3}$`)
+)
+
 func (a *Attach) exec(ctx context.Context, stdin []byte, script string) ([]byte, error) {
 	u, err := a.user()
 	if err != nil {
@@ -391,12 +521,147 @@ func (a *Attach) exec(ctx context.Context, stdin []byte, script string) ([]byte,
 	if stdin != nil {
 		in = bytes.NewReader(stdin)
 	}
-	return a.Stack.Docker.Output(ctx, in, args...)
+	ctx, cancel := context.WithTimeout(ctx, execTimeout)
+	defer cancel()
+	out, err := a.Stack.Docker.Output(ctx, in, args...)
+	if err == nil && len(out) > maxReply {
+		clear(out)
+		return nil, errTooLong
+	}
+	return out, err
+}
+
+// scriptFailed turns a failed script into the error to show.
+func (a *Attach) scriptFailed(err error) error {
+	var n *onboarding.NextStepError
+	if errors.As(err, &n) {
+		return err
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == exitLink {
+		return a.fail(onboarding.ErrContainerLink, nil)
+	}
+	return a.fail(onboarding.ErrContainerDeliver, err)
+}
+
+// where asks the container where the pass and the block would go.
+func (a *Attach) where(ctx context.Context) (home, profile string, err error) {
+	out, err := a.exec(ctx, nil, a.whereScript())
+	if err != nil {
+		return "", "", a.scriptFailed(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(lines) != 2 || !pathLineRE.MatchString(lines[0]) || !pathLineRE.MatchString(lines[1]) {
+		return "", "", a.fail(onboarding.ErrContainerDeliver, nil)
+	}
+	return path.Clean(lines[0]), path.Clean(lines[1]), nil
+}
+
+// hostFolders refuses a container where the pass or the block would land in a
+// folder of this computer: a bind mount on the user's home, on the folder for
+// the token or on the profile.
+func (a *Attach) hostFolders(ctx context.Context) error {
+	home, profile, err := a.where(ctx)
+	if err != nil {
+		return err
+	}
+	dir := home + "/.config/keylatch"
+	for _, m := range a.info.Mounts {
+		if m.Type == "volume" || m.Type == "tmpfs" {
+			continue
+		}
+		dest := path.Clean("/" + m.Destination)
+		if within(dir, dest) || within(dest, dir) || within(profile, dest) || within(dest, profile) {
+			return a.fail(onboarding.ErrContainerHostFolder, nil)
+		}
+	}
+	return nil
 }
 
 func (a *Attach) joined() bool {
 	_, ok := a.info.NetworkSettings.Networks[a.Stack.Network()]
 	return ok
+}
+
+var nameChars = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Actor names the pass of this container, so it can be revoked alone. It is
+// the same after the container is rebuilt: it comes from the folder of a dev
+// container, or from the name of the container.
+func (a *Attach) Actor() string {
+	key, base := "agent:"+strings.TrimPrefix(a.info.Name, "/"), strings.TrimPrefix(a.info.Name, "/")
+	if a.folder != "" {
+		key, base = "folder:"+a.folder, filepath.Base(a.folder)
+	}
+	base = strings.Trim(nameChars.ReplaceAllString(strings.ToLower(base), "-"), "-")
+	if len(base) > 24 {
+		base = strings.Trim(base[:24], "-")
+	}
+	if base == "" {
+		base = "container"
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "docker-" + base + "-" + hex.EncodeToString(sum[:4])
+}
+
+func (a *Attach) passFile() string { return "t/" + a.Actor() }
+
+// Describe says which container it is, so the person can see that it is the
+// one they mean.
+func (a *Attach) Describe() string {
+	return fmt.Sprintf("container %q, image %q, id %s", strings.TrimPrefix(a.info.Name, "/"), a.info.Config.Image, a.info.ID[:12])
+}
+
+// PassCreate makes the pass of this container.
+func (a *Attach) PassCreate(ctx context.Context) error { return a.Stack.CreatePassFor(ctx, a.Actor()) }
+
+// PassLive checks that the pass of this container is valid.
+func (a *Attach) PassLive(ctx context.Context) error { return a.Stack.PassLiveFor(ctx, a.Actor()) }
+
+// FolderChecked fails while the dev container was found by a label for a
+// folder above the one the person is in, and the person has not said yes.
+func (a *Attach) FolderChecked(context.Context) error {
+	if a.folder != "" && !a.exact && !a.confirmed {
+		return a.fail(onboarding.ErrContainerFolder, nil)
+	}
+	return nil
+}
+
+func yes(answer string) bool { return strings.EqualFold(strings.TrimSpace(answer), "yes") }
+
+// ConfirmFolder asks whether this dev container is the right one.
+func (a *Attach) ConfirmFolder(ctx context.Context, ask onboarding.Asker) error {
+	got, err := ask.Ask(ctx, fmt.Sprintf("This dev container belongs to the folder %s, not to this one.\nType \"yes\" to connect it", a.folder), nil)
+	if err != nil {
+		return err
+	}
+	if !yes(got) {
+		return a.fail(onboarding.ErrContainerDeclined, nil)
+	}
+	a.confirmed = true
+	return nil
+}
+
+// Protected fails while Docker's own protection is off for the container and
+// the person has not said yes.
+func (a *Attach) Protected(context.Context) error {
+	if len(a.weakened()) > 0 && !a.accepted {
+		return a.fail(onboarding.ErrContainerWeak, nil)
+	}
+	return nil
+}
+
+// ConfirmWeak tells the person which protection is off and asks.
+func (a *Attach) ConfirmWeak(ctx context.Context, ask onboarding.Asker) error {
+	got, err := ask.Ask(ctx, fmt.Sprintf("Docker's safety checks are turned off for this container (%s), so a program in it can break out of it more easily.\nType \"yes\" to connect it anyway", strings.Join(a.weakened(), ", ")), nil)
+	if err != nil {
+		return err
+	}
+	if !yes(got) {
+		return a.fail(onboarding.ErrContainerDeclined, nil)
+	}
+	a.accepted = true
+	return nil
 }
 
 // Connected checks that the container is on the agents' network and holds the
@@ -405,18 +670,17 @@ func (a *Attach) Connected(ctx context.Context) error {
 	if !a.joined() {
 		return a.fail(onboarding.ErrContainerConnect, nil)
 	}
-	want, err := a.Stack.readPass(ctx)
+	if err := a.hostFolders(ctx); err != nil {
+		return err
+	}
+	want, err := a.Stack.readPassFile(ctx, a.passFile())
 	if err != nil {
 		return onboarding.ErrDockerNoToken.With(err)
 	}
 	defer clear(want)
 	got, err := a.exec(ctx, nil, a.readScript())
 	if err != nil {
-		var n *onboarding.NextStepError
-		if errors.As(err, &n) {
-			return err
-		}
-		return a.fail(onboarding.ErrContainerDeliver, err)
+		return a.scriptFailed(err)
 	}
 	defer clear(got)
 	if !bytes.Equal(bytes.TrimSpace(got), want) {
@@ -436,7 +700,10 @@ func (a *Attach) Connect(ctx context.Context) error {
 			return err
 		}
 	}
-	tok, err := a.Stack.readPass(ctx)
+	if err := a.hostFolders(ctx); err != nil {
+		return err
+	}
+	tok, err := a.Stack.readPassFile(ctx, a.passFile())
 	if err != nil {
 		return onboarding.ErrDockerNoToken.With(err)
 	}
@@ -449,17 +716,16 @@ func (a *Attach) Connect(ctx context.Context) error {
 	in := append(append([]byte{}, tok...), '\n')
 	defer clear(in)
 	if _, err := a.exec(ctx, in, a.installScript()); err != nil {
-		var n *onboarding.NextStepError
-		if errors.As(err, &n) {
-			return err
-		}
-		return a.fail(onboarding.ErrContainerDeliver, err)
+		return a.scriptFailed(err)
 	}
 	return nil
 }
 
 // Try sends one request through the gateway from inside the container, with
-// the pass from the file the container's user reads.
+// the pass from the file the container's user reads, and then asks the gateway
+// from a container of Keylatch's own whether it accepts that pass. What the
+// container prints is only what it says: the second request is what Keylatch
+// sees for itself.
 func (a *Attach) Try(ctx context.Context) error {
 	out, err := a.exec(ctx, nil, a.tryScript())
 	if err != nil {
@@ -469,8 +735,11 @@ func (a *Attach) Try(ctx context.Context) error {
 		}
 		return a.fail(onboarding.ErrDockerTryFailed, err)
 	}
-	if code := strings.TrimSpace(string(out)); code != "200" {
-		return a.fail(onboarding.ErrDockerTryFailed, fmt.Errorf("status %s", code))
+	if code := strings.TrimSpace(string(out)); !codeRE.MatchString(code) || code != "200" {
+		return a.fail(onboarding.ErrDockerTryFailed, errors.New("the container reported a failure"))
+	}
+	if err := a.Stack.try(ctx, a.passFile()); err != nil {
+		return a.fail(onboarding.ErrDockerTryFailed, err)
 	}
 	return nil
 }
@@ -487,9 +756,9 @@ func (a *Attach) Ready(ctx context.Context) error {
 	return nil
 }
 
-// PassExpires is when the pass in the volume stops working.
+// PassExpires is when the pass of this container stops working.
 func (a *Attach) PassExpires(ctx context.Context) (time.Time, error) {
-	tok, err := a.Stack.readPass(ctx)
+	tok, err := a.Stack.readPassFile(ctx, a.passFile())
 	if err != nil {
 		return time.Time{}, err
 	}

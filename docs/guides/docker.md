@@ -34,18 +34,21 @@ keylatch setup docker --agent my-agent   # a container, by name
 keylatch setup devcontainer              # the dev container of the folder you are in
 ```
 
-`setup devcontainer` finds the running dev container by the `devcontainer.local_folder` label that dev container tools put on it, and asks which one only when several belong to the folder. Both commands then:
+`setup devcontainer` finds the running dev container by the `devcontainer.local_folder` label that dev container tools put on it, and asks which one only when several belong to the folder. It shows the container's name, image and short id, and asks you to type `yes` when the label names a folder above the one you are in. Both commands then:
 
 - join the container to the Keylatch network;
+- make a pass for this container alone, named `docker-<name>-<hash>` after the container (or, for a dev container, its folder), so that `keylatch gateway token revoke <that name>` stops this container and no other. The name stays the same after a rebuild;
 - put the pass in `~/.config/keylatch/token` of the container's user, readable by that user alone, sent over standard input, never in a command line;
 - add one block between `# >>> keylatch >>>` and `# <<< keylatch <<<` to that user's shell profile (`.bashrc`, `.zshrc` or `.profile`, by the user's login shell). It sets `OPENROUTER_BASE_URL` and `OPENROUTER_API_KEY` from the file. Delete those lines to remove it;
-- send a test request from inside the container, which needs `curl` there, and print `Finished` only if it worked.
+- send a test request from inside the container, which needs `curl` there, and then check from a container of Keylatch's own that the gateway accepts the pass. It prints `Finished` only if both worked. What the container prints is only what it says; the second check is what Keylatch sees for itself.
 
-They change nothing in your project, so teammates without Keylatch are not affected. After you rebuild a dev container, run the command again: while the pass is still valid it asks nothing.
+They change nothing in your project, so teammates without Keylatch are not affected. After you rebuild a dev container, run the command again: while its pass is still valid it asks nothing.
+
+Every program in that container's shells can read the pass: it is in the environment variable `OPENROUTER_API_KEY` so that ordinary SDKs work without changes. Connect only containers whose programs you are willing to give OpenRouter access. Containers on the Keylatch network can also reach one another and each other's ports, and a program in one can interfere with the traffic of another; do not put containers you do not trust on the network together.
 
 The pass lasts 1 hour from when it was made. After that, requests from the container are refused until you run the command again, which asks you to type `yes` for a new pass. A new terminal in the container picks up the new pass.
 
-A container is refused, with `This container controls Docker, so Keylatch cannot protect your keys from it.`, when it is privileged, shares the computer's process, network, IPC or user space, has the Docker or Podman socket or a folder that holds it, can reach a Docker host over the network, has a device, has a capability such as `SYS_ADMIN` that reaches the computer, or mounts Keylatch's login volume. Run these commands yourself in a terminal, not through an AI agent.
+A container is refused, with `This container controls Docker, so Keylatch cannot protect your keys from it.`, when it is privileged, shares the computer's process, network, IPC, user, UTS or cgroup space, or the space of another container, has the Docker or Podman socket or a folder that holds it, can reach a Docker host over the network, has a device or device rules, has a capability such as `SYS_ADMIN` or `NET_ADMIN`, mounts a folder of Keylatch's own state or a folder above or below one (your home folder, `/home`, `/etc`, `/proc` and the like), or mounts Keylatch's login volume. Where the pass would be written, it is also refused when a folder of your computer is mounted there, or when the file or its folder is a link that leads out of the user's home. If Docker's own safety checks (seccomp, AppArmor, system file hiding or SELinux labels) are turned off for the container, as some dev container templates do, it tells you in one sentence and asks for a `yes` before it gives the container a pass. Run these commands yourself in a terminal, not through an AI agent.
 
 The steps below do the same by hand, and apply when you want a different layout.
 
