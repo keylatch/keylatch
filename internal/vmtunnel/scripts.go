@@ -359,7 +359,7 @@ func RandomPorts(n int) ([]int, error) {
 	seen := map[int]bool{}
 	var out []int
 	for len(out) < n {
-		v, err := rand.Int(rand.Reader, big.NewInt(40000))
+		v, err := rand.Int(rand.Reader, big.NewInt(12768))
 		if err != nil {
 			return nil, err
 		}
