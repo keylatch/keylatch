@@ -1096,7 +1096,7 @@ func TestTheDataOfTheContainerRuntimeIsRefusedWhateverTheSystem(t *testing.T) {
 	}{
 		"linux": {"/home/me", map[string]string{"XDG_DATA_HOME": "/data/me"}, []string{
 			"/home/me/.local/share/docker/volumes", "/home/me/.local/share/containers/storage", "/home/me/.local/share",
-			"/data/me/docker", "/data/me/containers/storage", "/home/me/.docker",
+			"/data/me/docker", "/data/me/containers/storage", "/home/me/.docker", "/home/me/.local/share/rancher-desktop/lima",
 		}, []string{"/home/me/project", "/home/me/.local/share/applications"}},
 		"darwin": {"/Users/me", nil, []string{
 			"/Users/me/Library/Containers/com.docker.docker/Data", "/Users/me/Library/Containers", "/Users/me/.colima/default",
@@ -1105,7 +1105,7 @@ func TestTheDataOfTheContainerRuntimeIsRefusedWhateverTheSystem(t *testing.T) {
 		}, []string{"/Users/me/project"}},
 		"windows": {`C:\Users\Me`, map[string]string{"LOCALAPPDATA": `C:\Users\Me\AppData\Local`, "APPDATA": `C:\Users\Me\AppData\Roaming`, "ProgramData": `C:\ProgramData`}, []string{
 			`C:\Users\Me\AppData\Local\Docker\wsl\disk`, `C:\Users\Me\AppData\Local`, `C:\ProgramData\DockerDesktop\vm-data`, `C:\ProgramData`,
-			`C:\Users\Me\.docker`, "/run/desktop/mnt/host/c/ProgramData/DockerDesktop",
+			`C:\Users\Me\.docker`, `C:\Users\Me\.local\share\containers\storage`, "/run/desktop/mnt/host/c/ProgramData/DockerDesktop",
 		}, []string{`C:\Users\Me\project`, `D:\work`}},
 	}
 	for goos, tc := range cases {

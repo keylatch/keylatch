@@ -975,7 +975,7 @@ func RuntimeDataFolders(goos, home string, env func(string) string) []string {
 		add(sep(env("LOCALAPPDATA")), "Docker")
 		add(sep(env("APPDATA")), "Docker", "Docker Desktop")
 		add(sep(env("ProgramData")), "DockerDesktop", "Docker")
-		add(sep(home), ".docker", ".rd", ".lima")
+		add(sep(home), ".docker", ".rd", ".lima", ".local/share/containers")
 		return out
 	case "darwin":
 		add(home, "Library/Containers/com.docker.docker", "Library/Group Containers/group.com.docker",
@@ -987,6 +987,6 @@ func RuntimeDataFolders(goos, home string, env func(string) string) []string {
 		data = home + "/.local/share"
 	}
 	add(data, "docker", "containers")
-	add(home, ".local/share/docker", ".local/share/containers", ".docker")
+	add(home, ".local/share/docker", ".local/share/containers", ".local/share/rancher-desktop", ".docker")
 	return out
 }

@@ -65,6 +65,8 @@ type Stack struct {
 	// ProbeImage sends the test request. Empty means DefaultProbeImage.
 	ProbeImage string
 	Docker     Runner
+	// OS is the system whose rules apply to the docker program. Empty means this one.
+	OS string
 	// ProgramFiles are the folders of Windows where installed programs live.
 	// Empty means the usual two.
 	ProgramFiles []string
@@ -804,7 +806,7 @@ func (s *Stack) programFolders() []string {
 // again. Elsewhere it needs no question. Nothing is run to find out.
 func (s *Stack) Program() error {
 	p, ok := s.Docker.(interface{ Path() string })
-	if !ok || goos != "windows" {
+	if !ok || (s.OS != "" && s.OS != "windows") || (s.OS == "" && goos != "windows") {
 		return nil
 	}
 	prog := p.Path()

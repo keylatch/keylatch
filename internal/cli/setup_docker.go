@@ -23,6 +23,10 @@ import (
 	"github.com/keylatch/keylatch/internal/version"
 )
 
+// dockerOS is the system the Docker rules are those of. Empty means this one;
+// tests set it.
+var dockerOS string
+
 // dockerRunner runs docker. Nil means the docker program found on PATH; tests replace it.
 var dockerRunner dockersetup.Runner
 
@@ -54,6 +58,7 @@ inside. A container that can control Docker is refused. ` + dockersetup.PassTerm
 
 func dockerStack(runner dockersetup.Runner) (*dockersetup.Stack, error) {
 	st := &dockersetup.Stack{
+		OS:           dockerOS,
 		Dir:          filepath.Join(paths.ConfigDir(llmcontext.DefaultLookup), "docker"),
 		Project:      "keylatch-gateway",
 		Image:        dockersetup.ImageRef(version.Version, version.ImageDigest),
@@ -72,7 +77,7 @@ func dockerStack(runner dockersetup.Runner) (*dockersetup.Stack, error) {
 // container that mounts one, or a folder above or below one, is refused.
 func protectedFolders(config string) []string {
 	out := append([]string{config}, paths.BrokerStateRoots()...)
-	if home, err := os.UserHomeDir(); err == nil {
+	if home := homeDir(); home != "" {
 		for _, rel := range []string{".keylatch", ".config/keylatch", ".local/share/keylatch", ".local/state/keylatch", "Library/Application Support/keylatch"} {
 			out = append(out, filepath.Join(home, rel))
 		}
@@ -82,8 +87,7 @@ func protectedFolders(config string) []string {
 			out = append(out, filepath.Join(v, "keylatch"))
 		}
 	}
-	home, _ := os.UserHomeDir()
-	return append(out, dockersetup.RuntimeDataFolders(runtime.GOOS, home, os.Getenv)...)
+	return append(out, dockersetup.RuntimeDataFolders(runtime.GOOS, homeDir(), hostEnv)...)
 }
 
 // programFolders are the folders of Windows where installed programs live.
@@ -93,7 +97,7 @@ func programFolders() []string {
 	}
 	var out []string
 	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"} {
-		if v := os.Getenv(env); v != "" {
+		if v := hostEnv(env); v != "" {
 			out = append(out, v)
 		}
 	}
@@ -126,6 +130,9 @@ func openDocker(c *cobra.Command) (*dockerSession, error) {
 	ctx := c.Context()
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := confirmProgram(c, st, ctx); err != nil {
+		return nil, failedDocker(out, err)
 	}
 	release, err := st.Begin(ctx)
 	if err != nil {
@@ -203,7 +210,6 @@ func dockerPlan(st *dockersetup.Stack, out io.Writer) onboarding.Plan {
 	return onboarding.Plan{
 		Path: onboarding.PathDocker,
 		Checks: []onboarding.Check{
-			programCheck(st),
 			{ID: "docker", OK: "Docker is running", Test: st.Preflight},
 			{ID: "target", Test: func(ctx context.Context) error { return showTarget(ctx, st, out) },
 				Fix: func(ctx context.Context, a onboarding.Asker) error { return confirmTarget(ctx, a, st) }},
@@ -237,20 +243,22 @@ func dockerPlan(st *dockersetup.Stack, out io.Writer) onboarding.Plan {
 	}
 }
 
-// programCheck asks the person to confirm a docker.exe that is outside Program
-// Files, before anything is run or asked.
-func programCheck(st *dockersetup.Stack) onboarding.Check {
-	return onboarding.Check{ID: "program", Test: func(context.Context) error { return st.Program() },
-		Fix: func(ctx context.Context, a onboarding.Asker) error {
-			ans, err := a.Ask(ctx, "Keylatch will run the Docker program at "+st.ProgramPath()+", which is not in Program Files. Type \"yes\" if that is yours", nil)
-			if err != nil {
-				return err
-			}
-			if ans != "yes" {
-				return st.Program()
-			}
-			return st.ConfirmProgram()
-		}}
+// confirmProgram asks the person to confirm a docker.exe that is outside
+// Program Files. It runs before anything else is run, the lock included, since
+// the lock already runs docker.
+func confirmProgram(c *cobra.Command, st *dockersetup.Stack, ctx context.Context) error {
+	if st.Program() == nil {
+		return nil
+	}
+	screen := &terminalScreen{in: c.InOrStdin(), out: c.OutOrStdout()}
+	ans, err := screen.Ask(ctx, "Keylatch will run the Docker program at "+st.ProgramPath()+", which is not in Program Files. Type \"yes\" if that is yours", nil)
+	if err != nil {
+		return err
+	}
+	if ans != "yes" {
+		return st.Program()
+	}
+	return st.ConfirmProgram()
 }
 
 // storeLogin asks where the keys are kept and for the login to that vault.
@@ -439,6 +447,21 @@ func restoreTerminalOnInterrupt() func() {
 }
 
 func homeDir() string {
+	if runtime.GOOS == "windows" {
+		if h := systemFolder("USERPROFILE"); h != "" {
+			return h
+		}
+	}
 	h, _ := os.UserHomeDir()
 	return h
+}
+
+// hostEnv reads a setting of this computer. On Windows the folders come from
+// the system, never from an environment variable that a program of the same
+// user could have changed.
+func hostEnv(key string) string {
+	if runtime.GOOS == "windows" {
+		return systemFolder(key)
+	}
+	return os.Getenv(key)
 }

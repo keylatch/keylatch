@@ -100,7 +100,6 @@ func attachPlan(at *dockersetup.Attach, st *dockersetup.Stack, screen onboarding
 	return onboarding.Plan{
 		Path: onboarding.PathDevContainer,
 		Checks: []onboarding.Check{
-			programCheck(st),
 			{ID: "docker", Test: st.Preflight},
 			{ID: "target", Test: func(ctx context.Context) error { _, err := st.Target(ctx); return err },
 				Fix: func(ctx context.Context, a onboarding.Asker) error { return confirmTarget(ctx, a, st) }},

@@ -536,13 +536,46 @@ func TestSetupDevContainerBudgetHoldsWithEveryQuestionAsked(t *testing.T) {
 	assert.Zero(t, screen.secrets)
 }
 
-func TestTheDockerProgramIsCheckedBeforeAnythingIsRunOrAsked(t *testing.T) {
+// winWorld is a docker whose program is outside Program Files, on Windows.
+type winWorld struct{ *attachWorld }
+
+func (winWorld) Path() string { return `C:\Users\Me\bin\docker.exe` }
+
+func TestNothingRunsBeforeADockerExeOutsideProgramFilesIsConfirmed(t *testing.T) {
+	for _, args := range [][]string{{"setup", "docker"}, {"setup", "docker", "--agent", "app"}, {"setup", "devcontainer"}} {
+		for _, answer := range []string{"no\n", "\n", ""} {
+			w := newAttachWorld(t, &ctr{name: "app"})
+			attachFixture(t, w)
+			dockerRunner, dockerOS = winWorld{w}, "windows"
+			t.Cleanup(func() { dockerOS = "" })
+			out, _, err := caRun(t, strings.NewReader(answer), args...)
+			require.Error(t, err, args)
+			assert.Empty(t, w.calls, "%v: docker ran before the program was confirmed (answer %q): %v", args, answer, w.calls)
+			assert.Contains(t, out, "Type \"yes\" if that is yours")
+			if answer == "no\n" {
+				assert.Contains(t, out, "Confirm that it is yours")
+			}
+			_, statErr := os.Stat(os.Getenv("KEYLATCH_CONFIG_DIR") + "/docker/confirmed-program")
+			assert.Error(t, statErr, "an answer of no was remembered")
+		}
+	}
+}
+
+func TestADockerExeThatWasConfirmedIsRunAndRemembered(t *testing.T) {
 	w := newAttachWorld(t, &ctr{name: "app"})
 	attachFixture(t, w)
-	st, err := dockerStack(w)
-	require.NoError(t, err)
-	assert.Equal(t, "program", dockerPlan(st, io.Discard).Checks[0].ID)
-	at := &dockersetup.Attach{Stack: st, Next: "keylatch setup devcontainer"}
-	assert.Equal(t, "program", attachPlan(at, st, &countingScreen{}, io.Discard).Checks[0].ID)
-	assert.NoError(t, st.Program(), "a docker without a path of its own is not asked about")
+	dockerRunner, dockerOS = winWorld{w}, "windows"
+	t.Cleanup(func() { dockerOS = "" })
+	out, _, err := caRun(t, strings.NewReader("yes\n"), "setup", "docker", "--agent", "app")
+	require.NoError(t, err, out)
+	question := strings.Index(out, "Type \"yes\" if that is yours")
+	require.GreaterOrEqual(t, question, 0)
+	assert.Less(t, question, strings.Index(out, "Found the container"))
+	assert.NotEmpty(t, w.calls)
+
+	before := len(w.calls)
+	out, _, err = caRun(t, strings.NewReader(""), "setup", "docker", "--agent", "app")
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "if that is yours", "a remembered program asked again")
+	assert.Greater(t, len(w.calls), before)
 }

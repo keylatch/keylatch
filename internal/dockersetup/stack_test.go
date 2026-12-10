@@ -1238,3 +1238,16 @@ func TestOnWindowsADockerOutsideProgramFilesNeedsTheYesOfThePerson(t *testing.T)
 		t.Fatalf("elsewhere there is no question: %v", err)
 	}
 }
+
+func TestTheSystemOfTheStackDecidesWhetherTheProgramIsAsked(t *testing.T) {
+	s := newStack(t, &fakeDocker{})
+	s.Docker = pathed{&fakeDocker{}, `C:\Users\Me\docker.exe`}
+	s.OS = "windows"
+	if err := s.Program(); !errors.Is(err, onboarding.ErrDockerProgram) {
+		t.Fatalf("err = %v", err)
+	}
+	s.OS = "linux"
+	if err := s.Program(); err != nil {
+		t.Fatal(err)
+	}
+}
