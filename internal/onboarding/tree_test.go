@@ -15,7 +15,7 @@ var approved = map[string]map[string][]string{
 	"setup vault":          {},
 	"setup agent":          {},
 	"setup broker":         {},
-	"setup github":         {"--org": nil},
+	"setup github":         {"--org": nil, "--replace": {}},
 	"setup sbx":            {},
 	"gateway status":       {},
 	"connection add":       {"--provider-ref": nil},

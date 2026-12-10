@@ -368,14 +368,24 @@
       "next": "keylatch gateway up"
     },
     {
+      "code": "github_cannot_check",
+      "message": "The connection was saved, but GitHub could not be asked to check it.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "github_exists",
+      "message": "A GitHub connection already exists, so it was left as it is.",
+      "next": "keylatch setup github --replace"
+    },
+    {
       "code": "github_failed",
       "message": "GitHub did not complete the connection, so nothing was saved.",
       "next": "keylatch setup github"
     },
     {
       "code": "github_no_access",
-      "message": "GitHub gave access to no repository.",
-      "next": "keylatch setup github"
+      "message": "GitHub gave access to no repository. Install the App on the repositories you need at github.com/settings/installations, or connect again.",
+      "next": "keylatch setup github --replace"
     },
     {
       "code": "github_no_repos",
@@ -396,6 +406,11 @@
       "code": "github_not_installed",
       "message": "The GitHub App was created but not installed on a repository in time, so nothing was saved.",
       "next": "keylatch setup github"
+    },
+    {
+      "code": "github_partial",
+      "message": "Some repositories do not work.",
+      "next": "keylatch setup github --replace"
     },
     {
       "code": "github_timeout",

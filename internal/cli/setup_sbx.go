@@ -118,7 +118,7 @@ func runSetupSBX(c *cobra.Command, args []string) error {
 		name:     name,
 		dir:      sbxhelper.Dir(paths.ConfigDir(env), name),
 		binary:   binary,
-		github:   newGitHubSetup(c, out, githubapp.Config{}),
+		github:   newGitHubSetup(c, out, githubapp.Config{}, false),
 		sbx:      runSBX,
 		approve:  approveSBXPass,
 		policy:   sbxMintPolicy,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -135,6 +136,9 @@ func TestSetupGitHubConnectsWithoutQuestions(t *testing.T) {
 
 	require.Len(t, r.asked, 1)
 	assert.Contains(t, r.asked[0], "octo/app, octo/tools")
+	for _, want := range []string{`"Keylatch fake"`, `owned by the GitHub account "octo" (User)`, "contents=write, metadata=read, pull_requests=write", "reaches 2 repositories"} {
+		assert.Contains(t, r.asked[0], want)
+	}
 	assert.NotContains(t, r.asked[0], "PRIVATE KEY")
 }
 
@@ -190,9 +194,12 @@ func TestSetupGitHubDeclinedApprovalSavesNothing(t *testing.T) {
 func TestSetupGitHubReportsABadRepositoryAndKeepsGoing(t *testing.T) {
 	r := newGitHubRig(t, "octo/app", "octo/broken", "octo/tools")
 	r.fake.Bad["octo/broken"] = true
-	require.NoError(t, r.g.run(context.Background()))
+	err := r.g.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
 	out := r.out.String()
-	assert.Contains(t, out, "  !!  octo/broken: GitHub did not give access.\n  ok  Connected as octo, 2 repositories\n")
+	assert.Contains(t, out, "  !!  octo/broken: GitHub did not give access.\n")
+	assert.NotContains(t, out, "Finished")
+	assert.Contains(t, out, "Saved, but not everything works.\n  !!  2 of 3 repositories work. Choose which repositories the App may use at "+r.fake.URL+"/settings/installations.\nNext: keylatch setup github --replace\n")
 }
 
 func TestSetupGitHubNothingChosenIsReported(t *testing.T) {
@@ -220,7 +227,8 @@ func TestSetupGitHubTellsWhenTheTestFailed(t *testing.T) {
 	r.fake.Bad["octo/tools"] = true
 	err := r.g.run(context.Background())
 	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
-	assert.Contains(t, r.out.String(), "Saved, not tested yet.\n  !!  GitHub gave access to no repository.\nNext: keylatch setup github\n")
+	assert.Contains(t, r.out.String(), "Saved, not tested yet.\n  !!  GitHub gave access to no repository.")
+	assert.Contains(t, r.out.String(), "Next: keylatch setup github --replace\n")
 	assert.Contains(t, r.vault.m, "default/code-hosting/github-app/meta")
 }
 
@@ -278,4 +286,170 @@ func countRequests(f *githubapptest.Fake, line string) int {
 		}
 	}
 	return n
+}
+
+func TestSetupGitHubApprovalCountsEveryRepository(t *testing.T) {
+	r := newGitHubRig(t, repoList("octo", 12)...)
+	require.NoError(t, r.g.run(context.Background()))
+	assert.Contains(t, r.asked[0], "reaches 12 repositories")
+	assert.Contains(t, r.asked[0], "octo/r09 and 2 more")
+	assert.NotContains(t, r.asked[0], "octo/r10")
+}
+
+func TestSetupGitHubSaysWhereADeclinedAppIs(t *testing.T) {
+	r := newGitHubRig(t)
+	r.g.approve = func(context.Context, string) error { return errors.New("no") }
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.out.String(), `The GitHub App "keylatch-fake" was created and is still on GitHub. Delete it at `+r.fake.URL+`/settings/apps/keylatch-fake if you do not want it.`)
+}
+
+func TestSetupGitHubRefusesAnAppThatIsNotWhatWasAsked(t *testing.T) {
+	r := newGitHubRig(t)
+	r.fake.ConvertPerms = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "administration": "write"}
+	err := r.g.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+	assert.Empty(t, r.asked, "a stranger's App was offered for approval")
+	assert.Empty(t, r.vault.m)
+	assert.Contains(t, r.out.String(), "is still on GitHub")
+}
+
+func TestSetupGitHubSaysHowManyWereNotTested(t *testing.T) {
+	r := newGitHubRig(t, repoList("octo", 130)...)
+	require.NoError(t, r.g.run(context.Background()))
+	assert.Contains(t, r.out.String(), "  !!  30 more repositories of octo were not tested.\n  ok  Connected as octo, 100 repositories\n")
+}
+
+// failingVault fails the write of one field, as a vault can, and may first
+// make a connection the way another process would.
+type failingVault struct {
+	*memVault
+	failOn     string
+	intruder   string
+	deleteFail bool
+}
+
+func (v *failingVault) Delete(ctx context.Context, p string) error {
+	if v.deleteFail {
+		return errors.New("vault delete failed")
+	}
+	return v.memVault.Delete(ctx, p)
+}
+
+func (v *failingVault) Set(ctx context.Context, p string, b []byte, m backend.Meta) error {
+	if strings.HasSuffix(p, v.failOn) {
+		if v.intruder != "" {
+			v.m[v.intruder] = []byte("{}")
+		}
+		return errors.New("vault write failed")
+	}
+	return v.memVault.Set(ctx, p, b, m)
+}
+
+func TestSetupGitHubRollsBackItsOwnPartialWrite(t *testing.T) {
+	r := newGitHubRig(t)
+	r.g.store = &failingVault{memVault: r.vault, failOn: "config/app_id"}
+	err := r.g.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+	assert.Empty(t, r.vault.m)
+}
+
+func TestSetupGitHubRollBackKeepsAConnectionAnotherProcessMade(t *testing.T) {
+	r := newGitHubRig(t)
+	meta := "default/code-hosting/github-app/meta"
+	r.g.store = &failingVault{memVault: r.vault, failOn: "config/app_id", intruder: meta}
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.vault.m, meta)
+}
+
+func repoList(owner string, n int) []string {
+	var out []string
+	for i := range n {
+		out = append(out, fmt.Sprintf("%s/r%02d", owner, i))
+	}
+	return out
+}
+
+func TestSetupGitHubFailedSaveLeavesNothingInEitherOrder(t *testing.T) {
+	// Secrets first, metadata last: a failure on any write must leave nothing,
+	// and the next run must not see a connection.
+	for _, failOn := range []string{"private_key", "config/app_id", "config/installation_octo", "/meta"} {
+		t.Run(failOn, func(t *testing.T) {
+			r := newGitHubRig(t)
+			r.g.store = &failingVault{memVault: r.vault, failOn: failOn}
+			err := r.g.run(context.Background())
+			assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+			assert.Empty(t, r.vault.m)
+			assert.Error(t, r.g.stored(context.Background()))
+		})
+	}
+}
+
+func TestSetupGitHubSaysWhenTheVaultKeepsPartOfAFailedSave(t *testing.T) {
+	r := newGitHubRig(t)
+	r.g.store = &failingVault{memVault: r.vault, failOn: "config/app_id", deleteFail: true}
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.out.String(), "Part of the new connection may remain in the vault. Remove it with: keylatch connection remove github-app")
+}
+
+func TestSetupGitHubAnotherProcessConnectionIsReportedAndKept(t *testing.T) {
+	r := newGitHubRig(t)
+	meta := "default/code-hosting/github-app/meta"
+	r.g.store = &failingVault{memVault: r.vault, failOn: "config/app_id", intruder: meta}
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.vault.m, meta)
+	assert.Contains(t, r.out.String(), "Another connection to GitHub appeared")
+}
+
+func TestSetupGitHubApprovalShowsBothNamesAndCapsLengths(t *testing.T) {
+	r := newGitHubRig(t)
+	r.fake.ConvertName = strings.Repeat("N", 100)
+	require.NoError(t, r.g.run(context.Background()))
+	a := r.asked[0]
+	assert.Contains(t, a, "Keylatch asked for")
+	assert.NotContains(t, a, strings.Repeat("N", 70))
+	assert.Contains(t, a, strings.Repeat("N", 60)+"...")
+}
+
+func TestSetupGitHubReplaceNeedsApprovalAndKeepsTheOldOneUntilThen(t *testing.T) {
+	r := newGitHubRig(t)
+	require.NoError(t, r.g.run(context.Background()))
+	old := string(r.vault.m["default/code-hosting/github-app/private_key"])
+	r.g.replace, r.g.replaced, r.g.hadOld = true, false, false
+	r.fake.Installs = nil
+	r.g.approve = func(context.Context, string) error { return errors.New("no") }
+	_ = r.g.run(context.Background())
+	assert.Equal(t, old, string(r.vault.m["default/code-hosting/github-app/private_key"]))
+	assert.Contains(t, r.out.String(), "Next: keylatch setup github")
+}
+
+func TestSetupGitHubReplaceStoresTheNewConnection(t *testing.T) {
+	r := newGitHubRig(t)
+	require.NoError(t, r.g.run(context.Background()))
+	r.fake.Installs = nil
+	r.out.Reset()
+	r.asked = nil
+	r.g.replace, r.g.replaced, r.g.hadOld = true, false, false
+	r.fake.Installs = nil
+	require.NoError(t, r.g.run(context.Background()))
+	require.Len(t, r.asked, 1)
+	assert.True(t, strings.HasPrefix(r.asked[0], "Replace the stored GitHub connection. "))
+	assert.Contains(t, r.out.String(), "Connected as octo, 2 repositories")
+	assert.Contains(t, r.vault.m, "default/code-hosting/github-app/meta")
+}
+
+func TestSetupGitHubOrgWithAStoredConnectionStops(t *testing.T) {
+	r := newGitHubRig(t)
+	require.NoError(t, r.g.run(context.Background()))
+	posts := countRequests(r.fake, "POST /settings/apps/new")
+	r.out.Reset()
+	r.g.cfg.Org = "acme"
+	err := r.g.run(context.Background())
+	assert.Equal(t, exitcode.UserError, githubExit(err))
+	assert.Equal(t, "  !!  GitHub is already connected as octo, so --org acme was not used.\nNext: keylatch setup github --org acme --replace\n", r.out.String())
+	assert.Equal(t, posts, countRequests(r.fake, "POST /settings/apps/new"))
+}
+
+func TestSetupGitHubHasNoBrowserOverSSH(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "10.0.0.1 22 10.0.0.2 22")
+	assert.False(t, githubBrowserAvailable())
 }

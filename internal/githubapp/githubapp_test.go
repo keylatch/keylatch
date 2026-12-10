@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,6 +85,7 @@ func TestPersonalAccountConnects(t *testing.T) {
 
 func TestOrganizationOwnsTheApp(t *testing.T) {
 	f := githubapptest.New(t)
+	f.OwnerLogin = "acme"
 	f.OnInstalled = installed(f, githubapptest.Install{ID: 9, Login: "acme", Repos: []string{"acme/api"}})
 	cfg := cfg(f)
 	cfg.Org = "acme"
@@ -308,7 +312,7 @@ func TestStateIsOneUseAndMustMatch(t *testing.T) {
 	}
 }
 
-func TestStartPageNeedsItsKeyAndServesOnce(t *testing.T) {
+func TestStartPageNeedsItsKeyAndMayLoadTwice(t *testing.T) {
 	s, _ := testServer(t)
 	if w := visit(s, "GET", "/start", s.addr, nil); w.Code != http.StatusForbidden {
 		t.Fatalf("no key got %d", w.Code)
@@ -327,8 +331,9 @@ func TestStartPageNeedsItsKeyAndServesOnce(t *testing.T) {
 	if w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("headers")
 	}
-	if w := visit(s, "GET", "/start?k=the-key", s.addr, nil); w.Code != http.StatusForbidden {
-		t.Fatalf("second visit got %d", w.Code)
+	again := visit(s, "GET", "/start?k=the-key", s.addr, nil)
+	if again.Code != 200 || again.Header().Get("Content-Security-Policy") != w.Header().Get("Content-Security-Policy") {
+		t.Fatalf("second visit got %d", again.Code)
 	}
 }
 
@@ -365,5 +370,222 @@ func TestSecretTextRejectsOtherEscapes(t *testing.T) {
 	}
 	if err := s.UnmarshalJSON([]byte(`"-----BEGIN-----\nx\n"`)); err != nil || string(s) != "-----BEGIN-----\nx\n" {
 		t.Fatalf("%q %v", s, err)
+	}
+}
+
+func repoNames(owner string, n int) []string {
+	var out []string
+	for i := range n {
+		out = append(out, fmt.Sprintf("%s/r%03d", owner, i))
+	}
+	return out
+}
+
+func requireAppError(t *testing.T, err error, want error) *AppError {
+	t.Helper()
+	ae, ok := errors.AsType[*AppError](err)
+	if !ok || !errors.Is(err, want) {
+		t.Fatalf("err = %v, want an AppError of %v", err, want)
+	}
+	if ae.Slug != githubapptest.Slug || !strings.HasSuffix(ae.SettingsURL, "/settings/apps/"+githubapptest.Slug) {
+		t.Fatalf("app error = %+v", ae)
+	}
+	noKeyIn(t, "error", err.Error(), ae.SettingsURL)
+	return ae
+}
+
+func TestConvertedAppMustMatchTheManifest(t *testing.T) {
+	cases := map[string]func(*githubapptest.Fake){
+		"extra permission": func(f *githubapptest.Fake) {
+			f.ConvertPerms = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "administration": "write"}
+		},
+		"wider permission": func(f *githubapptest.Fake) {
+			f.ConvertPerms = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "write"}
+		},
+		"missing permission": func(f *githubapptest.Fake) {
+			f.ConvertPerms = map[string]string{"contents": "write", "metadata": "read"}
+		},
+		"event subscription": func(f *githubapptest.Fake) { f.ConvertEvents = []string{"push"} },
+	}
+	for name, mod := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := githubapptest.New(t)
+			mod(f)
+			f.OnInstalled = installed(f, githubapptest.Install{ID: 7, Login: "octo", Repos: []string{"octo/app"}})
+			_, err := Create(context.Background(), cfg(f))
+			requireAppError(t, err, ErrAppMismatch)
+			for _, r := range f.Requests {
+				if strings.Contains(r, "/app/installations") {
+					t.Fatalf("went on after the mismatch: %v", f.Requests)
+				}
+			}
+		})
+	}
+}
+
+func TestOwnerMustBeTheChosenOrganization(t *testing.T) {
+	f := githubapptest.New(t)
+	f.OwnerLogin = "someone-else"
+	f.OnInstalled = installed(f, githubapptest.Install{ID: 7, Login: "acme", Repos: []string{"acme/api"}})
+	c := cfg(f)
+	c.Org = "acme"
+	_, err := Create(context.Background(), c)
+	requireAppError(t, err, ErrAppMismatch)
+}
+
+func TestOrganizationOwnedAppReportsItsOwnerAndSettingsPage(t *testing.T) {
+	f := githubapptest.New(t)
+	f.OwnerLogin, f.OwnerType = "Acme", "Organization"
+	f.OnInstalled = installed(f, githubapptest.Install{ID: 7, Login: "acme", Repos: []string{"acme/api"}})
+	c := cfg(f)
+	c.Org = "acme"
+	res, err := Create(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Zero()
+	if res.Owner != "Acme" || res.OwnerType != "Organization" || res.Name != "Keylatch fake" || res.Permissions["contents"] != "write" {
+		t.Fatalf("result = %+v", res)
+	}
+	if res.SettingsURL != f.URL+"/organizations/Acme/settings/apps/"+githubapptest.Slug {
+		t.Fatalf("settings = %s", res.SettingsURL)
+	}
+}
+
+func TestLaterFailuresSayWhereTheAppIs(t *testing.T) {
+	f := githubapptest.New(t)
+	c := cfg(f)
+	c.Timeout = 300 * time.Millisecond
+	_, err := Create(context.Background(), c)
+	requireAppError(t, err, ErrNotInstalled)
+
+	f = githubapptest.New(t)
+	f.OnInstalled = installed(f, githubapptest.Install{ID: 7, Login: "octo"})
+	_, err = Create(context.Background(), cfg(f))
+	requireAppError(t, err, ErrNoRepositories)
+}
+
+func TestClosedTabDoesNotCancelTheExchange(t *testing.T) {
+	f := githubapptest.New(t)
+	f.DelayConvert = 300 * time.Millisecond
+	f.BrowserTimeout = 50 * time.Millisecond
+	f.OnInstalled = installed(f, githubapptest.Install{ID: 7, Login: "octo", Repos: []string{"octo/app"}})
+	res, err := Create(context.Background(), cfg(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Zero()
+}
+
+func TestAllInstallationsAreRead(t *testing.T) {
+	f := githubapptest.New(t)
+	for i := range 230 {
+		f.AddInstall(githubapptest.Install{ID: int64(1000 + i), Login: fmt.Sprintf("org%d", i)})
+	}
+	key, err := strategies.ParseGitHubAppPrivateKey([]byte(f.PEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strategies.NewGitHubAppInstallationStrategy("4242", "0", key, strategies.WithGitHubAPIBase(f.URL))
+	got, err := API{Base: f.URL}.installations(context.Background(), s)
+	if err != nil || len(got) != 230 {
+		t.Fatalf("read %d installations: %v", len(got), err)
+	}
+}
+
+func TestInspectTriesOnlyTheFirstHundred(t *testing.T) {
+	f := githubapptest.New(t)
+	f.AddInstall(githubapptest.Install{ID: 7, Login: "octo", Repos: repoNames("octo", 130)})
+	key, _ := strategies.ParseGitHubAppPrivateKey([]byte(f.PEM))
+	s := strategies.NewGitHubAppInstallationStrategy("4242", "7", key, strategies.WithGitHubAPIBase(f.URL))
+	rep, err := Inspect(context.Background(), s, API{Base: f.URL})
+	if err != nil || len(rep.Good) != MaxInspected || rep.Untested != 30 {
+		t.Fatalf("good %d, untested %d, err %v", len(rep.Good), rep.Untested, err)
+	}
+}
+
+func TestServerLimitsConnections(t *testing.T) {
+	f := githubapptest.New(t)
+	f.NoCallback = true
+	addr := make(chan string, 1)
+	c := cfg(f)
+	c.Timeout = 3 * time.Second
+	c.Open = func(u string) error {
+		p, _ := url.Parse(u)
+		addr <- p.Host
+		return nil
+	}
+	go func() { _, _ = Create(context.Background(), c) }()
+	host := <-addr
+	var held []net.Conn
+	for range maxConns {
+		conn, err := net.Dial("tcp", host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, conn)
+	}
+	// The ninth connection is not served while the eight are open.
+	extra := &http.Client{Timeout: 300 * time.Millisecond, Transport: &http.Transport{DisableKeepAlives: true}}
+	req, _ := http.NewRequest(http.MethodGet, "http://"+host+"/nothing", nil)
+	if resp, err := extra.Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatal("a ninth connection was served")
+	}
+	held[0].Close()
+	time.Sleep(50 * time.Millisecond)
+	resp, err := extra.Do(req)
+	if err != nil {
+		t.Fatalf("not served after one closed: %v", err)
+	}
+	resp.Body.Close()
+	for _, c := range held[1:] {
+		c.Close()
+	}
+}
+
+func TestOddOwnerOrNameIsRefused(t *testing.T) {
+	for name, mod := range map[string]func(*githubapptest.Fake){
+		"owner with spaces": func(f *githubapptest.Fake) { f.OwnerLogin = "evil owner" },
+		"owner too long":    func(f *githubapptest.Fake) { f.OwnerLogin = strings.Repeat("a", 80) },
+		"name with escape":  func(f *githubapptest.Fake) { f.ConvertName = "Keylatch \x1b[2J" },
+		"name too long":     func(f *githubapptest.Fake) { f.ConvertName = strings.Repeat("n", 101) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := githubapptest.New(t)
+			mod(f)
+			_, err := Create(context.Background(), cfg(f))
+			requireAppError(t, err, ErrAppMismatch)
+		})
+	}
+}
+
+func TestResultCarriesTheNameAskedFor(t *testing.T) {
+	f := githubapptest.New(t)
+	f.OnInstalled = installed(f, githubapptest.Install{ID: 7, Login: "octo", Repos: []string{"octo/app"}})
+	res, err := Create(context.Background(), cfg(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Zero()
+	if !strings.HasPrefix(res.AskedName, "Keylatch ") || res.AskedName == res.Name {
+		t.Fatalf("asked %q, got %q", res.AskedName, res.Name)
+	}
+}
+
+func TestAddressIsShownAgainWhenNothingComesBack(t *testing.T) {
+	f := githubapptest.New(t)
+	f.NoCallback = true
+	var mu sync.Mutex
+	var shown []string
+	c := cfg(f)
+	c.Timeout = 400 * time.Millisecond
+	c.HintAfter = 100 * time.Millisecond
+	c.ShowURL = func(u string) { mu.Lock(); shown = append(shown, u); mu.Unlock() }
+	_, _ = Create(context.Background(), c)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(shown) != 1 || !strings.HasPrefix(shown[0], "http://127.0.0.1:") {
+		t.Fatalf("shown %v", shown)
 	}
 }
