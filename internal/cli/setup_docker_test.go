@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -259,11 +261,18 @@ func TestSetupDockerRefusesARemoteDockerBeforeAskingForAnything(t *testing.T) {
 func TestSetupDockerShowsTheImageAndTheDockerBeforeTheFirstSecret(t *testing.T) {
 	w := newDockerWorld()
 	dockerFixture(t, w, "BW-ID", "BW-SECRET", "BW-PASSWORD", "OR-KEY")
-	t.Setenv("DOCKER_HOST", "unix:///run/user/1000/podman/podman.sock")
+	// A socket Keylatch knows, shown but not asked about. On Windows Docker listens on a pipe.
+	known := "unix:///run/user/1000/podman/podman.sock"
+	if runtime.GOOS == "windows" {
+		known = "npipe:////./pipe/dockerDesktopLinuxEngine"
+	} else {
+		t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+	}
+	t.Setenv("DOCKER_HOST", known)
 	out, _, err := caRun(t, strings.NewReader("2\n"), "setup", "docker")
 	require.NoError(t, err, out)
 	image := strings.Index(out, "Image: ghcr.io/keylatch/keylatch:")
-	host := strings.Index(out, "Docker at: unix:///run/user/1000/podman/podman.sock")
+	host := strings.Index(out, "Docker at: "+known)
 	ask := strings.Index(out, "Where do you keep your keys")
 	require.True(t, image >= 0 && host >= 0 && ask >= 0, out)
 	assert.Less(t, image, ask)
@@ -279,7 +288,11 @@ func TestSetupDockerRefusesAnOverrideFileBeforeAskingForAnything(t *testing.T) {
 	require.NoError(t, os.WriteFile(dir+"/compose.override.yaml", []byte("services: {}"), 0o600))
 	out, _, err := caRun(t, strings.NewReader("2\n"), "setup", "docker")
 	require.ErrorIs(t, err, onboarding.ErrDockerOverride)
-	assert.Contains(t, err.Error(), dir+"/compose.override.yaml")
+	// The folder may be spelled with a short name on Windows (RUNNER~1), so the
+	// file and the recipe folder are checked by their own names.
+	assert.Contains(t, err.Error(), "compose.override.yaml")
+	assert.Contains(t, err.Error(), filepath.Base(filepath.Dir(dir)))
+	assert.Contains(t, err.Error(), "docker")
 	assert.NotContains(t, out, "Where do you keep your keys")
 	assert.False(t, w.ran("cp", "-"))
 }
@@ -352,12 +365,17 @@ type worldAt struct{ *dockerWorld }
 func (worldAt) Path() string { return "/usr/bin/docker" }
 
 func TestSetupDockerAsksBeforeUsingASocketItDoesNotKnow(t *testing.T) {
-	sock := t.TempDir() + "/odd.sock"
-	require.NoError(t, os.WriteFile(sock, nil, 0o600))
+	// A socket or pipe Keylatch does not know. On Windows that is a named pipe.
+	odd := "npipe:////./pipe/keylatch-odd"
+	if runtime.GOOS != "windows" {
+		sock := t.TempDir() + "/odd.sock"
+		require.NoError(t, os.WriteFile(sock, nil, 0o600))
+		odd = "unix://" + sock
+	}
 
 	w := newDockerWorld()
 	dockerFixture(t, w, "OP-TOKEN", "OR-KEY")
-	t.Setenv("DOCKER_HOST", "unix://"+sock)
+	t.Setenv("DOCKER_HOST", odd)
 	out, _, err := caRun(t, strings.NewReader("no\n"), "setup", "docker")
 	require.ErrorIs(t, err, onboarding.ErrDockerSocket)
 	assert.NotContains(t, out, "Where do you keep your keys")
@@ -365,10 +383,10 @@ func TestSetupDockerAsksBeforeUsingASocketItDoesNotKnow(t *testing.T) {
 
 	w = newDockerWorld()
 	dockerFixture(t, w, "OP-TOKEN", "OR-KEY")
-	t.Setenv("DOCKER_HOST", "unix://"+sock)
+	t.Setenv("DOCKER_HOST", odd)
 	out, _, err = caRun(t, strings.NewReader("yes\n1\n"), "setup", "docker")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "Docker at: unix://"+sock)
+	assert.Contains(t, out, "Docker at: "+odd)
 	assert.Less(t, strings.Index(out, "Type \"yes\""), strings.Index(out, "Where do you keep your keys"))
 }
 

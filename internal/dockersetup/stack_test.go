@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -671,10 +672,22 @@ func TestBeginTakesALockAndRemovesOnlyLabelledHolders(t *testing.T) {
 	again()
 }
 
+// hostPath is an absolute path of a socket on this computer: a Windows drive
+// path there, since a path that starts with a slash is not absolute on Windows.
+func hostPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
+}
+
+// unixHost is the DOCKER_HOST of a unix socket at p.
+func unixHost(p string) string { return "unix://" + hostPath(p) }
+
 func targetStack(t *testing.T, host string) *Stack {
 	s := newStack(t, &fakeDocker{})
 	s.DockerHost = host
-	s.RuntimeDir = "/run/user/1000"
+	s.RuntimeDir = hostPath("/run/user/1000")
 	s.UID = func() int { return 1000 }
 	s.Owner = func(string) (int, error) { return 1000, nil }
 	return s
@@ -689,28 +702,39 @@ func TestTargetRefusesDockerOnAnotherComputer(t *testing.T) {
 }
 
 func TestTargetAcceptsTheStandardSocketsSilently(t *testing.T) {
-	for host, shown := range map[string]string{
+	standard := map[string]string{
 		"unix:///var/run/docker.sock": "", "npipe:////./pipe/docker_engine": "",
-		"unix:///run/user/1000/podman/podman.sock": "unix:///run/user/1000/podman/podman.sock",
-		"unix:///run/user/1000/docker.sock":        "unix:///run/user/1000/docker.sock",
-		"unix:///run/podman/podman.sock":           "unix:///run/podman/podman.sock",
-	} {
+		"npipe:////./pipe/dockerDesktopLinuxEngine":   "npipe:////./pipe/dockerDesktopLinuxEngine",
+		unixHost("/run/user/1000/podman/podman.sock"): unixHost("/run/user/1000/podman/podman.sock"),
+		unixHost("/run/user/1000/docker.sock"):        unixHost("/run/user/1000/docker.sock"),
+	}
+	if runtime.GOOS != "windows" {
+		// The system sockets of Linux are not paths on Windows, where Docker listens on a pipe.
+		standard[unixHost("/run/podman/podman.sock")] = unixHost("/run/podman/podman.sock")
+	}
+	for host, shown := range standard {
 		got, err := targetStack(t, host).Target(context.Background())
 		if err != nil || got != shown {
 			t.Errorf("%s: got %q, %v", host, got, err)
 		}
 	}
-	if _, err := targetStack(t, "unix:///run/user/1001/podman/podman.sock").Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+	if _, err := targetStack(t, unixHost("/run/user/1001/podman/podman.sock")).Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
 		t.Errorf("another user's runtime directory was accepted silently: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		// A path that starts with a slash means nothing to Windows: refused, not guessed at.
+		if _, err := targetStack(t, "unix:///run/podman/podman.sock").Target(context.Background()); !errors.Is(err, onboarding.ErrDockerRemote) {
+			t.Errorf("a posix socket path on Windows: %v", err)
+		}
 	}
 }
 
 func TestTargetNeedsConfirmationForAnotherSocketOfYourOwn(t *testing.T) {
-	s := targetStack(t, "unix:///home/me/odd.sock")
+	s := targetStack(t, unixHost("/home/me/odd.sock"))
 	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
 		t.Fatalf("err = %v", err)
 	}
-	s.ConfirmedHost = "unix:///home/me/odd.sock"
+	s.ConfirmedHost = unixHost("/home/me/odd.sock")
 	if _, err := s.Target(context.Background()); err != nil {
 		t.Fatalf("a confirmed socket was refused: %v", err)
 	}
@@ -722,9 +746,9 @@ func TestTargetNeedsConfirmationForAnotherSocketOfYourOwn(t *testing.T) {
 }
 
 func TestTargetRefusesASocketOfSomeoneElseEvenWhenConfirmed(t *testing.T) {
-	s := targetStack(t, "unix:///tmp/evil.sock")
+	s := targetStack(t, unixHost("/tmp/evil.sock"))
 	s.Owner = func(string) (int, error) { return 1001, nil }
-	s.ConfirmedHost = "unix:///tmp/evil.sock"
+	s.ConfirmedHost = unixHost("/tmp/evil.sock")
 	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
 		t.Fatalf("err = %v", err)
 	}
@@ -1059,7 +1083,7 @@ func TestPrintedCommandsAreQuotedForThePersonsShell(t *testing.T) {
 	s := newStack(t, &fakeDocker{})
 	s.Dir = "/home/me/My Stuff/it's/docker"
 	goos = "linux"
-	if c := s.composeCommand("logs keylatch"); !strings.Contains(c, `--project-directory '/home/me/My Stuff/it'\''s/docker'`) || !strings.Contains(c, `--file '/home/me/My Stuff/it'\''s/docker/compose.yaml'`) {
+	if c := s.composeCommand("logs keylatch"); !strings.Contains(c, `--project-directory '/home/me/My Stuff/it'\''s/docker'`) || !strings.Contains(c, `--file '/home/me/My Stuff/it'\''s/docker`+string(filepath.Separator)+`compose.yaml'`) {
 		t.Errorf("posix: %s", c)
 	}
 	s.Dir = `C:\Users\Me Too\it's\docker`
@@ -1074,52 +1098,52 @@ func TestPrintedCommandsAreQuotedForThePersonsShell(t *testing.T) {
 
 func TestDesktopSocketsAreStandardButStillMustBeYours(t *testing.T) {
 	for _, host := range []string{
-		"unix:///Users/me/.docker/run/docker.sock", "unix:///Users/me/.colima/default/docker.sock", "unix:///Users/me/.colima/work/docker.sock",
-		"unix:///Users/me/.orbstack/run/docker.sock", "unix:///Users/me/.rd/docker.sock",
+		unixHost("/Users/me/.docker/run/docker.sock"), unixHost("/Users/me/.colima/default/docker.sock"), unixHost("/Users/me/.colima/work/docker.sock"),
+		unixHost("/Users/me/.orbstack/run/docker.sock"), unixHost("/Users/me/.rd/docker.sock"),
 		"npipe:////./pipe/dockerDesktopLinuxEngine", "npipe:////./pipe/docker_engine",
 	} {
 		s := targetStack(t, host)
-		s.HomeDir = "/Users/me"
+		s.HomeDir = hostPath("/Users/me")
 		if _, err := s.Target(context.Background()); err != nil {
 			t.Errorf("%s asked a question: %v", host, err)
 		}
 	}
-	s := targetStack(t, "unix:///Users/me/.docker/run/docker.sock")
-	s.HomeDir = "/Users/me"
+	s := targetStack(t, unixHost("/Users/me/.docker/run/docker.sock"))
+	s.HomeDir = hostPath("/Users/me")
 	s.Owner = func(string) (int, error) { return 501, nil }
 	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
 		t.Errorf("a standard socket of someone else was accepted: %v", err)
 	}
-	s = targetStack(t, "unix:///Users/other/.docker/run/docker.sock")
-	s.HomeDir = "/Users/me"
+	s = targetStack(t, unixHost("/Users/other/.docker/run/docker.sock"))
+	s.HomeDir = hostPath("/Users/me")
 	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
 		t.Errorf("another user's home was standard: %v", err)
 	}
 }
 
 func TestAConfirmedSocketIsRememberedUntilItChanges(t *testing.T) {
-	s := targetStack(t, "unix:///home/me/odd.sock")
+	s := targetStack(t, unixHost("/home/me/odd.sock"))
 	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
 		t.Fatal(err)
 	}
-	if err := s.Confirm("unix:///home/me/odd.sock"); err != nil {
+	if err := s.Confirm(unixHost("/home/me/odd.sock")); err != nil {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(filepath.Join(s.Dir, confirmedFile))
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("the answer is stored loosely: %v %v", fi, err)
 	}
-	again := targetStack(t, "unix:///home/me/odd.sock")
+	again := targetStack(t, unixHost("/home/me/odd.sock"))
 	again.Dir = s.Dir
 	if _, err := again.Target(context.Background()); err != nil {
 		t.Fatalf("a remembered answer asked again: %v", err)
 	}
-	other := targetStack(t, "unix:///home/me/other.sock")
+	other := targetStack(t, unixHost("/home/me/other.sock"))
 	other.Dir = s.Dir
 	if _, err := other.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
 		t.Fatalf("a changed socket did not ask again: %v", err)
 	}
-	someone := targetStack(t, "unix:///home/me/odd.sock")
+	someone := targetStack(t, unixHost("/home/me/odd.sock"))
 	someone.Dir = s.Dir
 	someone.Owner = func(string) (int, error) { return 1001, nil }
 	if _, err := someone.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
