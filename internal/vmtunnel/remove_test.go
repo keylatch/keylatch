@@ -12,6 +12,7 @@ import (
 )
 
 func TestRemoveService(t *testing.T) {
+	needModes(t)
 	svc := Service{Name: "devbox", Argv: []string{"/usr/bin/ssh", "-N", "devbox"}}
 	for name, tc := range map[string]struct {
 		manager func(dir string, ctl CtlFunc) Manager
@@ -45,6 +46,7 @@ func TestRemoveService(t *testing.T) {
 }
 
 func TestInstallServiceReportsTheServiceManager(t *testing.T) {
+	needModes(t)
 	refuse := func(...string) ([]byte, error) { return []byte("no bus\n"), errors.New("exit 1") }
 	svc := Service{Name: "devbox", Argv: []string{"/usr/bin/ssh", "-N", "devbox"}}
 	assert.ErrorContains(t, Systemd{Dir: t.TempDir(), Ctl: refuse}.Install(svc), "no bus")
