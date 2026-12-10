@@ -121,7 +121,7 @@ type Attach struct {
 	// that the person confirmed or picked it, and that the person accepted its
 	// weakened confinement.
 	exact, confirmed, accepted bool
-	// goos is the system of the person's computer; empty means this one.
+	// goos is the system of the person's computer; empty means the one of the stack.
 	goos string
 }
 
@@ -266,7 +266,10 @@ func (a *Attach) os() string {
 	if a.goos != "" {
 		return a.goos
 	}
-	return runtime.GOOS
+	if a.Stack != nil && a.Stack.OS != "" {
+		return a.Stack.OS
+	}
+	return goos
 }
 
 // foldsCase reports a system whose file names do not tell capitals apart.
@@ -761,6 +764,15 @@ func (a *Attach) hostFolders(ctx context.Context) error {
 	return nil
 }
 
+// found fails when no container has been found yet. The plan finds the
+// container before it connects it, so this guards a caller that skips that.
+func (a *Attach) found() error {
+	if a.info == nil {
+		return a.fail(onboarding.ErrContainerNone, nil)
+	}
+	return nil
+}
+
 func (a *Attach) joined() bool {
 	_, ok := a.info.NetworkSettings.Networks[a.Stack.Network()]
 	return ok
@@ -796,14 +808,27 @@ func (a *Attach) Describe() string {
 }
 
 // PassCreate makes the pass of this container.
-func (a *Attach) PassCreate(ctx context.Context) error { return a.Stack.CreatePassFor(ctx, a.Actor()) }
+func (a *Attach) PassCreate(ctx context.Context) error {
+	if err := a.found(); err != nil {
+		return err
+	}
+	return a.Stack.CreatePassFor(ctx, a.Actor())
+}
 
 // PassLive checks that the pass of this container is valid.
-func (a *Attach) PassLive(ctx context.Context) error { return a.Stack.PassLiveFor(ctx, a.Actor()) }
+func (a *Attach) PassLive(ctx context.Context) error {
+	if err := a.found(); err != nil {
+		return err
+	}
+	return a.Stack.PassLiveFor(ctx, a.Actor())
+}
 
 // FolderChecked fails while the dev container was found by a label for a
 // folder above the one the person is in, and the person has not said yes.
 func (a *Attach) FolderChecked(context.Context) error {
+	if err := a.found(); err != nil {
+		return err
+	}
 	if a.folder != "" && !a.exact && !a.confirmed {
 		return a.fail(onboarding.ErrContainerFolder, nil)
 	}
@@ -828,6 +853,9 @@ func (a *Attach) ConfirmFolder(ctx context.Context, ask onboarding.Asker) error 
 // Protected fails while Docker's own protection is off for the container and
 // the person has not said yes.
 func (a *Attach) Protected(context.Context) error {
+	if err := a.found(); err != nil {
+		return err
+	}
 	if names, opts := a.weakOpts(); len(names) > 0 && !a.accepted {
 		return a.failWith(onboarding.ErrContainerWeak, "It was started with --security-opt "+strings.Join(opts, " and --security-opt ")+".")
 	}
@@ -851,6 +879,9 @@ func (a *Attach) ConfirmWeak(ctx context.Context, ask onboarding.Asker) error {
 // Connected checks that the container is on the agents' network and holds the
 // current pass and the profile block.
 func (a *Attach) Connected(ctx context.Context) error {
+	if err := a.found(); err != nil {
+		return err
+	}
 	if !a.joined() {
 		return a.fail(onboarding.ErrContainerConnect, nil)
 	}
@@ -876,6 +907,9 @@ func (a *Attach) Connected(ctx context.Context) error {
 // Connect joins the container to the network and puts the pass and the block
 // in the container.
 func (a *Attach) Connect(ctx context.Context) error {
+	if err := a.found(); err != nil {
+		return err
+	}
 	if !a.joined() {
 		if _, err := a.Stack.Docker.Output(ctx, nil, "network", "connect", a.Stack.Network(), a.info.ID); err != nil {
 			return a.fail(onboarding.ErrContainerConnect, err)
@@ -911,6 +945,9 @@ func (a *Attach) Connect(ctx context.Context) error {
 // container prints is only what it says: the second request is what Keylatch
 // sees for itself.
 func (a *Attach) Try(ctx context.Context) error {
+	if err := a.found(); err != nil {
+		return err
+	}
 	out, err := a.exec(ctx, nil, a.tryScript())
 	if err != nil {
 		var ee *exec.ExitError
@@ -946,6 +983,9 @@ func (a *Attach) Ready(ctx context.Context) error {
 
 // PassExpires is when the pass of this container stops working.
 func (a *Attach) PassExpires(ctx context.Context) (time.Time, error) {
+	if err := a.found(); err != nil {
+		return time.Time{}, err
+	}
 	tok, err := a.Stack.readPass(ctx, a.passFile())
 	if err != nil {
 		return time.Time{}, err

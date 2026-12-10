@@ -89,7 +89,19 @@ func newStack(t *testing.T, f *fakeDocker) *Stack {
 		Dir: filepath.Join(t.TempDir(), "docker"), Project: "keylatch-test", Image: "keylatch:test",
 		Docker: f, Addrs: func() ([]netip.Prefix, error) { return nil, nil },
 		Now: func() time.Time { return time.Unix(1_000_000, 0) },
+		OS:  "linux",
 	}
+}
+
+// runtimeOS is the system the tests run on.
+const runtimeOS = runtime.GOOS
+
+// useOS makes the commands and rules of the code those of goosName for one test.
+func useOS(t *testing.T, goosName string) {
+	t.Helper()
+	old := goos
+	goos = goosName
+	t.Cleanup(func() { goos = old })
 }
 
 func tarOf(t *testing.T, name string, data []byte) []byte {
@@ -800,6 +812,7 @@ func fakeDockerOnPath(t *testing.T, mode os.FileMode) string {
 }
 
 func TestNewExecResolvesOneAbsolutePath(t *testing.T) {
+	useOS(t, runtimeOS) // these look at this computer's real folders
 	dir := fakeDockerOnPath(t, 0o755)
 	e, err := NewExec()
 	if err != nil || e.Path() != filepath.Join(dir, dockerName()) {
@@ -808,6 +821,7 @@ func TestNewExecResolvesOneAbsolutePath(t *testing.T) {
 }
 
 func TestNewExecRefusesAWorldWritableDirectoryAndARelativePath(t *testing.T) {
+	useOS(t, runtimeOS)            // these look at this computer's real folders
 	if runtime.GOOS != "windows" { // Windows has no permission bits to read
 		fakeDockerOnPath(t, 0o777)
 		if _, err := NewExec(); !errors.Is(err, onboarding.ErrDockerBinary) {
@@ -1198,10 +1212,9 @@ type pathed struct {
 func (p pathed) Path() string { return p.p }
 
 func TestOnWindowsADockerOutsideProgramFilesNeedsTheYesOfThePerson(t *testing.T) {
-	defer func(g string) { goos = g }(goos)
-	goos = "windows"
 	st := func(prog string) *Stack {
 		s := newStack(t, &fakeDocker{})
+		s.OS = "windows"
 		s.Docker = pathed{&fakeDocker{}, prog}
 		s.ProgramFiles = []string{`C:\Program Files`, `C:\Program Files (x86)`}
 		return s
@@ -1233,8 +1246,9 @@ func TestOnWindowsADockerOutsideProgramFilesNeedsTheYesOfThePerson(t *testing.T)
 	if err := moved.Program(); !errors.Is(err, onboarding.ErrDockerProgram) {
 		t.Fatalf("a changed path was accepted: %v", err)
 	}
-	goos = "linux"
-	if err := st(`/home/me/bin/docker`).Program(); err != nil {
+	elsewhere := st(`/home/me/bin/docker`)
+	elsewhere.OS = "linux"
+	if err := elsewhere.Program(); err != nil {
 		t.Fatalf("elsewhere there is no question: %v", err)
 	}
 }

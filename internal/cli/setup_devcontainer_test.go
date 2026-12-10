@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -512,6 +513,7 @@ func TestSetupDevContainerRefusesAContainerThatMountsKeylatchsState(t *testing.T
 	for name, src := range map[string]string{"the state": cfg, "above it": filepath.Dir(cfg), "below it": filepath.Join(cfg, "docker")} {
 		w := newAttachWorld(t, &ctr{name: "app", mounts: []map[string]string{{"Type": "bind", "Source": src, "Destination": "/mnt/x"}}})
 		attachFixture(t, w)
+		dockerOS = runtime.GOOS // the folders are real ones of this computer
 		t.Setenv("KEYLATCH_CONFIG_DIR", cfg)
 		_, _, err := caRun(t, strings.NewReader(""), "setup", "docker", "--agent", "app")
 		require.Error(t, err, name)
