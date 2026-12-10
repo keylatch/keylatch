@@ -237,14 +237,16 @@ start_box "$PROJECT-agent"
 start_box "$PROJECT-devc" --label "devcontainer.local_folder=$SMOKE_DIR/proj"
 start_box "$PROJECT-sock" --volume /var/run/docker.sock:/var/run/docker.sock
 
-agent_out="$(run_keylatch '[]' setup docker --agent "$PROJECT-agent")" || {
+# Each container gets its own pass, so each first connection asks for approval.
+approve='[["Type \"yes\"", "yes"]]'
+agent_out="$(run_keylatch "$approve" setup docker --agent "$PROJECT-agent")" || {
   printf '%s\n' "$agent_out" | sed 's/\r$//' >&2
   fail "setup docker --agent did not finish"
 }
 grep -q 'Finished' <<<"$agent_out" || fail "no Finished for --agent"
 grep -q 'A test request from inside the container worked' <<<"$agent_out" || fail "no proof line for --agent"
 
-dev_out="$(cd "$SMOKE_DIR/proj" && run_keylatch '[]' setup devcontainer)" || {
+dev_out="$(cd "$SMOKE_DIR/proj" && run_keylatch "$approve" setup devcontainer)" || {
   printf '%s\n' "$dev_out" | sed 's/\r$//' >&2
   fail "setup devcontainer did not finish"
 }
