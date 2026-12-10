@@ -669,6 +669,12 @@ team_stamp_follows_signing() { # team_stamp_follows_signing WORKFLOW
 }
 expect pass "desktop sidecar stamps the team only when the app is signed" team_stamp_follows_signing "$here/../.github/workflows/desktop-installers.yml"
 expect pass "macOS CLI stamps the team only when it is signed" team_stamp_follows_signing "$here/../.github/workflows/darwin-cli.yml"
+# The publish job copies the release files by name; a file the completeness
+# check requires and the copy leaves out fails the release at its last step.
+collects_testendpoint() {
+  grep -qF -- '-name "keylatch-testendpoint_*.tar.gz"' "$here/../.github/workflows/release.yml"
+}
+expect pass "the release collects the conformance test archive" collects_testendpoint
 # The release never forces the stamp; the dry run does, on both macOS builds.
 stamp_override_only_in_dry_run() {
   ! grep -q 'stamp-team-when-signed' "$here/../.github/workflows/release.yml" &&
