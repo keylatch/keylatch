@@ -26,7 +26,7 @@ var keptTestVars = map[string]bool{
 // XDG directories move too. This runs before TestMain, and in the helper
 // processes tests start from the test binary.
 func init() {
-	tmp := os.TempDir()
+	tmp := filepath.Clean(os.TempDir()) // macOS ends it with a slash
 	// A helper process a test starts inherits the directory of its parent's
 	// TestMain, which is already under the temp directory and already clean.
 	// The first process starts from the developer's own environment.
@@ -81,7 +81,7 @@ func TestTestBinaryNeverSeesTheRealHome(t *testing.T) {
 	if os.Getenv("KEYLATCH_TEST_OS_KEYSTORE") != "" {
 		t.Skip("the OS keystore needs the real home")
 	}
-	tmp := os.TempDir()
+	tmp := filepath.Clean(os.TempDir()) // macOS ends it with a slash
 	home, err := operatorHome()
 	if err != nil || !strings.HasPrefix(home, tmp) {
 		t.Fatalf("operator home %q (%v) is not under %s", home, err, tmp)
