@@ -192,3 +192,60 @@ func TestApprovalMethodIsSignedAndSealed(t *testing.T) {
 		}
 	}
 }
+
+func mintProxyLimited(t *testing.T, repos ...string) (string, string) {
+	t.Helper()
+	j, _, store := mintOne(t, TokenSpec{
+		Capabilities: []string{ProxyRepositoryCapability},
+		Repositories: repos,
+		TTL:          time.Hour,
+		RenewUntil:   time.Now().Add(24 * time.Hour),
+		Caller:       "human",
+	})
+	return j, store
+}
+
+// A VM's token and a sandbox's token each hold their own capability and the
+// other's, and every other, is refused for them.
+func TestProxyRepositoryTokenHoldsOnlyItsOwnCapability(t *testing.T) {
+	j, store := mintProxyLimited(t, "octo/app")
+	got, err := Verify(j, nil, authorityKey(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for cap, want := range map[string]bool{
+		ProxyRepositoryCapability: true, MintRepositoryCapability: false, "github.proxy": false,
+		"github.mint": false, "github.*": false, "*": false,
+	} {
+		if HasCapability(got, cap) != want {
+			t.Errorf("HasCapability(%q) = %v", cap, !want)
+		}
+	}
+	sj, sstore := mintLimited(t, "octo/app")
+	sgot, err := Verify(sj, nil, authorityKey(), sstore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if HasCapability(sgot, ProxyRepositoryCapability) || !HasCapability(sgot, MintRepositoryCapability) {
+		t.Fatal("a sandbox's token must not be a VM's")
+	}
+}
+
+func TestRepositoryLimitShapes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		caps, repos []string
+		ok          bool
+	}{
+		"proxy limited":       {[]string{ProxyRepositoryCapability}, []string{"o/a"}, true},
+		"mint limited":        {[]string{MintRepositoryCapability}, []string{"o/a"}, true},
+		"both":                {[]string{ProxyRepositoryCapability, MintRepositoryCapability}, []string{"o/a"}, false},
+		"proxy with another":  {[]string{ProxyRepositoryCapability, "github.proxy"}, []string{"o/a"}, false},
+		"proxy without limit": {[]string{ProxyRepositoryCapability}, nil, false},
+		"limit without cap":   {[]string{"github.proxy"}, []string{"o/a"}, false},
+		"neither":             {[]string{"github.proxy"}, nil, true},
+	} {
+		if err := checkRepositoryLimit(tc.caps, tc.repos); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

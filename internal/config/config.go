@@ -148,7 +148,7 @@ type GitHubProxyPolicy struct {
 	// github.com and SUBDOMAIN.ghe.com.
 	AllowPrivateHost bool `json:"allow_private_host,omitempty"`
 	// RepositoryTokensOnly makes the listener accept only a gateway token
-	// that is limited, in its signed claims, to repositories that include
+	// with the github.proxy.repository capability that is limited, in its signed claims, to repositories that include
 	// every repository of this listener. The static proxy token and tokens
 	// without a repository limit are refused. A VM's listener sets it, so a
 	// token taken from one VM works on no other listener.

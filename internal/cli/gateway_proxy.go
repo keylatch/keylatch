@@ -404,7 +404,7 @@ func proxySessionAuth(signingKey []byte, storePath string, only []string) func(*
 			return false
 		}
 		if only != nil {
-			return token.HasCapability(t, token.MintRepositoryCapability) && coversRepositories(t.Repositories, only)
+			return token.HasCapability(t, token.ProxyRepositoryCapability) && coversRepositories(t.Repositories, only)
 		}
 		return token.HasCapability(t, gateway.ProxyGitHubCapability)
 	}

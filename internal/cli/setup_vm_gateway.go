@@ -151,7 +151,7 @@ func (g realVMGateway) MintToken(ctx context.Context, actor, summary string, rep
 	defer clear(key)
 	jwt, t, err := token.Mint(token.TokenSpec{
 		Actor:        actor,
-		Capabilities: []string{token.MintRepositoryCapability},
+		Capabilities: []string{token.ProxyRepositoryCapability},
 		Repositories: repos,
 		Approval:     proof.Method,
 		TTL:          token.MaxTTL,

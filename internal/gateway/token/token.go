@@ -85,6 +85,12 @@ const (
 	// capability a release without repository limits knows, so such a release
 	// refuses the token instead of reading it as unlimited.
 	MintRepositoryCapability = "github.mint.repository"
+	// ProxyRepositoryCapability is the same for a VM's token: the one
+	// capability of a token that is limited to repositories and only a GitHub
+	// proxy listener that asks for repository-limited tokens accepts. It is not
+	// MintRepositoryCapability, so a token made for a sandbox is not a VM's and
+	// the other way round, and the mint route refuses a VM's token.
+	ProxyRepositoryCapability = "github.proxy.repository"
 )
 
 var (
@@ -748,12 +754,13 @@ func IsReadClassCap(cap string) bool {
 // HasCapability checks whether token t has the given capability.
 // Supports wildcard matching: "provider.*" matches "provider.<anything>".
 //
-// A repository-limited token has exactly one capability,
-// MintRepositoryCapability, and holds no other whatever it is asked for, so a
-// route that does not apply the limit never accepts it.
+// A repository-limited token has exactly one capability, either
+// MintRepositoryCapability or ProxyRepositoryCapability, and holds no other
+// whatever it is asked for, so a route that does not apply the limit never
+// accepts it.
 func HasCapability(t *Token, cap string) bool {
 	if len(t.Repositories) > 0 {
-		return cap == MintRepositoryCapability
+		return len(t.Capabilities) == 1 && cap == t.Capabilities[0] && isLimitedCapability(cap)
 	}
 	for _, c := range t.Capabilities {
 		if c == cap {
@@ -814,10 +821,14 @@ func normalizeRepositories(repos []string) ([]string, error) {
 	return out, nil
 }
 
+func isLimitedCapability(c string) bool {
+	return c == MintRepositoryCapability || c == ProxyRepositoryCapability
+}
+
 // checkRepositoryLimit holds a token to one of two shapes: no limit and no
-// MintRepositoryCapability, or a limit and nothing but that capability.
+// repository-limited capability, or a limit and nothing but one of them.
 func checkRepositoryLimit(caps, repos []string) error {
-	limited := slices.Contains(caps, MintRepositoryCapability)
+	limited := slices.ContainsFunc(caps, isLimitedCapability)
 	switch {
 	case len(repos) == 0 && !limited:
 		return nil

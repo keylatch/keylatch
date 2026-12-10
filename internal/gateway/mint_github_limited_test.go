@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/config"
@@ -159,5 +160,23 @@ func TestMintGitHub_LimitedTokenIsCappedToPushAndPullRequests(t *testing.T) {
 	perms := h.gh.posts[0]["permissions"].(map[string]any)
 	if perms["contents"] != "read" || perms["pull_requests"] != "write" || perms["metadata"] != "read" || len(perms) != 3 {
 		t.Fatalf("permissions = %v", perms)
+	}
+}
+
+// A VM's token is limited to repositories too, but it is for a proxy listener:
+// the mint route refuses it, whatever repository it asks for.
+func TestMintGitHub_RefusesAVMToken(t *testing.T) {
+	h := newMintHarness(t, testMintPolicy, true)
+	j, _, err := token.Mint(token.TokenSpec{Actor: "vm-devbox", Capabilities: []string{token.ProxyRepositoryCapability}, Repositories: []string{"octo/app"},
+		TTL: time.Hour, SigningKey: h.signing, StorePath: h.storePath, Caller: callerkind.Human, Approval: "tty+polkit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := h.post(j, `{"repository":"octo/app"}`)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+	if len(h.gh.posts) != 0 {
+		t.Fatal("GitHub was asked for a token")
 	}
 }
