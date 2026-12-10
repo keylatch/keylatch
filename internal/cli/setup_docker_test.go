@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -68,15 +69,14 @@ func (w *dockerWorld) Output(_ context.Context, stdin io.Reader, args ...string)
 			}
 		}
 	case args[0] == "cp":
-		mount := strings.TrimSuffix(args[1][strings.Index(args[1], ":")+1:], "/.")
+		data, ok := w.files[args[1][strings.Index(args[1], ":")+1:]]
+		if !ok {
+			return nil, errors.New("not there")
+		}
 		var b bytes.Buffer
 		tw := tar.NewWriter(&b)
-		for name, data := range w.files {
-			if rel, ok := strings.CutPrefix(name, mount+"/"); ok {
-				tw.WriteHeader(&tar.Header{Name: rel, Mode: 0o400, Size: int64(len(data))})
-				tw.Write(data)
-			}
-		}
+		tw.WriteHeader(&tar.Header{Name: args[1][strings.LastIndex(args[1], "/")+1:], Mode: 0o400, Size: int64(len(data))})
+		tw.Write(data)
 		tw.Close()
 		return b.Bytes(), nil
 	case args[0] == "compose" && has("ps"):

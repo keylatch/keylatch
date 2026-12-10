@@ -337,7 +337,7 @@ func TestVaultReadsTheMarker(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	if _, err := newStack(t, f).Vault(context.Background()); !errors.Is(err, onboarding.ErrCannotCheck) {
+	if _, err := newStack(t, f).Vault(context.Background()); !errors.Is(err, onboarding.ErrDockerVaultLogin) {
 		t.Fatal(err)
 	}
 }
@@ -388,7 +388,7 @@ func tryDocker(token, status string, probeErr error) *fakeDocker {
 		case args[0] == "cp" && args[2] == "-":
 			var b bytes.Buffer
 			w := tar.NewWriter(&b)
-			w.WriteHeader(&tar.Header{Name: "t/agent", Mode: 0o400, Size: int64(len(token))})
+			w.WriteHeader(&tar.Header{Name: "agent", Mode: 0o400, Size: int64(len(token))})
 			w.Write([]byte(token))
 			w.Close()
 			return b.Bytes(), nil
@@ -949,48 +949,79 @@ func TestAStartFailureNamesTheRealLogCommand(t *testing.T) {
 	}
 }
 
-func TestVaultSeparatesNotStoredFromCouldNotCheck(t *testing.T) {
-	notStored := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
-		if args[0] == "cp" {
-			return tarOf(t, "something-else", []byte("x")), nil
+// cpFails makes the copy fail with msg; the holder container stays inspectable
+// unless gone is set.
+func cpFails(msg string, gone bool) *fakeDocker {
+	return &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		switch {
+		case args[0] == "cp":
+			return nil, &ExitError{Stderr: msg, Err: errors.New("exit 1")}
+		case args[0] == "inspect" && gone:
+			return nil, errors.New("no such container")
 		}
 		return nil, nil
 	}}
-	if _, err := newStack(t, notStored).Vault(context.Background()); !errors.Is(err, onboarding.ErrDockerVaultLogin) {
-		t.Errorf("a volume without the marker: %v", err)
-	}
-	// Whatever Docker says when it fails, even words that sound like a missing file.
-	for _, msg := range []string{"Could not find the file /secrets/ready in container x", "no such file or directory", "Cannot connect to the Docker daemon", ""} {
-		failed := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
-			if args[0] == "cp" {
-				return nil, &ExitError{Stderr: msg, Err: errors.New("exit 1")}
-			}
-			return nil, nil
-		}}
-		if _, err := newStack(t, failed).Vault(context.Background()); !errors.Is(err, onboarding.ErrCannotCheck) {
+}
+
+func TestVaultSeparatesNotStoredFromCouldNotCheck(t *testing.T) {
+	// The copy fails and the holder is still there: the file is absent, whatever Docker says.
+	for _, msg := range []string{"Could not find the file /secrets/ready in container x", "something unheard of", ""} {
+		if _, err := newStack(t, cpFails(msg, false)).Vault(context.Background()); !errors.Is(err, onboarding.ErrDockerVaultLogin) {
 			t.Errorf("%q: err = %v", msg, err)
 		}
 	}
-	empty := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
-		if args[0] == "cp" {
-			return nil, nil
+	// The copy fails and the holder cannot be inspected: Docker failed, even when it says "no such file".
+	for _, msg := range []string{"no such file or directory", "Cannot connect to the Docker daemon", ""} {
+		if _, err := newStack(t, cpFails(msg, true)).Vault(context.Background()); !errors.Is(err, onboarding.ErrCannotCheck) {
+			t.Errorf("%q: err = %v", msg, err)
 		}
-		return nil, nil
-	}}
-	if _, err := newStack(t, empty).Vault(context.Background()); !errors.Is(err, onboarding.ErrDockerVaultLogin) {
-		t.Errorf("an empty volume: %v", err)
 	}
 }
 
 func TestAFirstRunIsNotStuckOnCannotCheck(t *testing.T) {
-	// A new volume: the directory is there and empty, so the pass and the login are "not stored", which the engine fixes.
-	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) { return nil, nil }}
-	s := tryStack(t, f)
-	if err := s.PassLive(context.Background()); !errors.Is(err, onboarding.ErrDockerNoToken) || errors.Is(err, onboarding.ErrCannotCheck) {
+	if err := tryStack(t, cpFails("", false)).PassLive(context.Background()); !errors.Is(err, onboarding.ErrDockerNoToken) || errors.Is(err, onboarding.ErrCannotCheck) {
 		t.Fatalf("err = %v", err)
 	}
 	if !strings.Contains(onboarding.ErrCannotCheck.Message, "docker info") {
 		t.Fatalf("cannot_check does not say how to find out what is wrong: %q", onboarding.ErrCannotCheck.Message)
+	}
+}
+
+func TestOnlyTheFileAskedForIsEverRead(t *testing.T) {
+	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		if args[0] == "cp" && args[2] == "-" {
+			return tarOf(t, "ready", []byte("bitwarden")), nil
+		}
+		return nil, nil
+	}}
+	s := newStack(t, f)
+	if _, err := s.Vault(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.calls {
+		if c.args[0] == "cp" && c.args[1] != "-" && c.args[2] == "-" && !strings.HasSuffix(c.args[1], ":/secrets/ready") {
+			t.Fatalf("a copy asked for more than the marker: %v", c.args)
+		}
+		if c.args[0] == "cp" && strings.HasSuffix(c.args[1], "/.") {
+			t.Fatalf("a whole directory was copied: %v", c.args)
+		}
+	}
+	// A reply with another name is not taken for the file.
+	g := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		if args[0] == "cp" {
+			return tarOf(t, "bw_password", []byte("bitwarden")), nil
+		}
+		return nil, nil
+	}}
+	if _, err := newStack(t, g).Vault(context.Background()); err == nil {
+		t.Fatal("a file with another name was read as the marker")
+	}
+	h := tryDocker(jwt(2_000_000), "{}\n200", nil)
+	tryStack(t, h).Try(context.Background())
+	for _, c := range h.calls {
+		if c.args[0] == "cp" && c.args[2] == "-" && !strings.HasSuffix(c.args[1], ":/tokens/t/agent") {
+			t.Fatalf("a copy asked for more than the pass: %v", c.args)
+		}
 	}
 }
 

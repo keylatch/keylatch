@@ -581,30 +581,30 @@ func (s *Stack) copyIn(ctx context.Context, volume, mount string, files []entry)
 // error means the volume could not be read.
 var errNotThere = errors.New("not in the volume")
 
-// copyOut reads one file from a volume. It copies the whole mount directory,
-// which always exists, so a file that is absent is told from a Docker that
-// failed by what came back, not by Docker's wording.
+// copyOut reads one file from a volume, and only that file. When the copy
+// fails it asks whether the holder container is still there: if it is, the file
+// is absent; if not, Docker failed and nothing is known. That does not depend on
+// Docker's wording.
 func (s *Stack) copyOut(ctx context.Context, volume, mount, file string) ([]byte, error) {
 	var data []byte
 	err := s.withHolder(ctx, volume, mount, func(name string) error {
-		out, err := s.Docker.Output(ctx, nil, "cp", name+":"+mount+"/.", "-")
+		out, err := s.Docker.Output(ctx, nil, "cp", name+":"+mount+"/"+file, "-")
 		if err != nil {
+			if _, ierr := s.Docker.Output(ctx, nil, "inspect", "--format", "{{.Id}}", name); ierr == nil {
+				return errNotThere
+			}
 			return err
 		}
 		tr := tar.NewReader(bytes.NewReader(out))
-		for {
-			h, err := tr.Next()
-			if err == io.EOF {
-				return errNotThere
-			}
-			if err != nil {
-				return err
-			}
-			if h.Typeflag == tar.TypeReg && strings.HasSuffix("/"+path.Clean(h.Name), "/"+file) {
-				data, err = io.ReadAll(io.LimitReader(tr, 1<<16))
-				return err
-			}
+		h, err := tr.Next()
+		if err != nil {
+			return err
 		}
+		if h.Typeflag != tar.TypeReg || path.Clean(h.Name) != path.Base(file) {
+			return errors.New("the copy is not the file asked for")
+		}
+		data, err = io.ReadAll(io.LimitReader(tr, 1<<16))
+		return err
 	})
 	return data, err
 }
