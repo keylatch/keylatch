@@ -137,7 +137,7 @@ var (
 	ErrContainerFolder         = newError("container_folder", "This dev container belongs to another folder than this one.", "keylatch setup devcontainer")
 	ErrContainerWeak           = newError("container_weak", "Docker's safety checks are turned off for this container. Run this again and type yes, or start the container without the option that turns them off.", "keylatch setup docker --agent <container>")
 	ErrContainerDeclined       = newError("container_declined", "You chose not to connect this container. Run this again and type yes to connect it.", "keylatch setup docker --agent <container>")
-	ErrCannotCheck             = newError("cannot_check", "Keylatch could not check what is already set up, so it changed nothing. Make sure Docker works, then run this again.", "keylatch setup docker")
+	ErrCannotCheck             = newError("cannot_check", "Keylatch could not check what is already set up, so it changed nothing. Run docker info: if it shows an error, fix that first. Then run keylatch setup docker again.", "keylatch setup docker")
 	ErrDockerBusy              = newError("docker_busy", "Another Docker setup is already running. Wait for it to end.", "keylatch setup docker")
 	ErrTerminalRequired        = newError("terminal_required", "This command asks you questions, so run it yourself in a terminal.", "keylatch setup docker")
 	ErrInputRequired           = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")

@@ -952,19 +952,78 @@ func TestAStartFailureNamesTheRealLogCommand(t *testing.T) {
 	}
 }
 
+// cpFails makes the copy fail with msg; the holder container stays inspectable
+// unless gone is set.
+func cpFails(msg string, gone bool) *fakeDocker {
+	return &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		switch {
+		case args[0] == "cp":
+			return nil, &ExitError{Stderr: msg, Err: errors.New("exit 1")}
+		case args[0] == "inspect" && gone:
+			return nil, errors.New("no such container")
+		}
+		return nil, nil
+	}}
+}
+
 func TestVaultSeparatesNotStoredFromCouldNotCheck(t *testing.T) {
-	for msg, want := range map[string]error{
-		"Could not find the file /secrets/ready in container x": onboarding.ErrDockerVaultLogin,
-		"Cannot connect to the Docker daemon":                   onboarding.ErrCannotCheck,
-	} {
-		f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
-			if args[0] == "cp" {
-				return nil, &ExitError{Stderr: msg, Err: errors.New("exit 1")}
-			}
-			return nil, nil
-		}}
-		if _, err := newStack(t, f).Vault(context.Background()); !errors.Is(err, want) {
-			t.Errorf("%s: err = %v", msg, err)
+	// The copy fails and the holder is still there: the file is absent, whatever Docker says.
+	for _, msg := range []string{"Could not find the file /secrets/ready in container x", "something unheard of", ""} {
+		if _, err := newStack(t, cpFails(msg, false)).Vault(context.Background()); !errors.Is(err, onboarding.ErrDockerVaultLogin) {
+			t.Errorf("%q: err = %v", msg, err)
+		}
+	}
+	// The copy fails and the holder cannot be inspected: Docker failed, even when it says "no such file".
+	for _, msg := range []string{"no such file or directory", "Cannot connect to the Docker daemon", ""} {
+		if _, err := newStack(t, cpFails(msg, true)).Vault(context.Background()); !errors.Is(err, onboarding.ErrCannotCheck) {
+			t.Errorf("%q: err = %v", msg, err)
+		}
+	}
+}
+
+func TestAFirstRunIsNotStuckOnCannotCheck(t *testing.T) {
+	if err := tryStack(t, cpFails("", false)).PassLive(context.Background()); !errors.Is(err, onboarding.ErrDockerNoToken) || errors.Is(err, onboarding.ErrCannotCheck) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(onboarding.ErrCannotCheck.Message, "docker info") {
+		t.Fatalf("cannot_check does not say how to find out what is wrong: %q", onboarding.ErrCannotCheck.Message)
+	}
+}
+
+func TestOnlyTheFileAskedForIsEverRead(t *testing.T) {
+	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		if args[0] == "cp" && args[2] == "-" {
+			return tarOf(t, "ready", []byte("bitwarden")), nil
+		}
+		return nil, nil
+	}}
+	s := newStack(t, f)
+	if _, err := s.Vault(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.calls {
+		if c.args[0] == "cp" && c.args[1] != "-" && c.args[2] == "-" && !strings.HasSuffix(c.args[1], ":/secrets/ready") {
+			t.Fatalf("a copy asked for more than the marker: %v", c.args)
+		}
+		if c.args[0] == "cp" && strings.HasSuffix(c.args[1], "/.") {
+			t.Fatalf("a whole directory was copied: %v", c.args)
+		}
+	}
+	// A reply with another name is not taken for the file.
+	g := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		if args[0] == "cp" {
+			return tarOf(t, "bw_password", []byte("bitwarden")), nil
+		}
+		return nil, nil
+	}}
+	if _, err := newStack(t, g).Vault(context.Background()); err == nil {
+		t.Fatal("a file with another name was read as the marker")
+	}
+	h := tryDocker(jwt(2_000_000), "{}\n200", nil)
+	tryStack(t, h).Try(context.Background())
+	for _, c := range h.calls {
+		if c.args[0] == "cp" && c.args[2] == "-" && !strings.HasSuffix(c.args[1], ":/tokens/t/agent") {
+			t.Fatalf("a copy asked for more than the pass: %v", c.args)
 		}
 	}
 }
@@ -982,11 +1041,88 @@ func TestConnectedSeparatesNoConnectionFromCouldNotCheck(t *testing.T) {
 	}
 }
 
-func TestRemoveCommandNamesTheProjectAndBothVolumes(t *testing.T) {
-	c := newStack(t, &fakeDocker{}).RemoveCommand()
-	for _, want := range []string{"--project-name keylatch-test", "down --volumes", "docker volume rm keylatch-test-secrets keylatch-test-tokens"} {
-		if !strings.Contains(c, want) {
-			t.Errorf("missing %q in %s", want, c)
+func TestRemoveCommandsNeedNoShellOperator(t *testing.T) {
+	cmds := newStack(t, &fakeDocker{}).RemoveCommands()
+	if len(cmds) != 2 || !strings.Contains(cmds[0], "--project-name keylatch-test") || !strings.HasSuffix(cmds[0], "down --volumes") ||
+		cmds[1] != "docker volume rm keylatch-test-secrets keylatch-test-tokens" {
+		t.Fatalf("commands = %q", cmds)
+	}
+	for _, c := range cmds {
+		if strings.Contains(c, "&&") || strings.Contains(c, ";") {
+			t.Errorf("a shell operator in %s", c)
 		}
+	}
+}
+
+func TestPrintedCommandsAreQuotedForThePersonsShell(t *testing.T) {
+	defer func(g string) { goos = g }(goos)
+	s := newStack(t, &fakeDocker{})
+	s.Dir = "/home/me/My Stuff/it's/docker"
+	goos = "linux"
+	if c := s.composeCommand("logs keylatch"); !strings.Contains(c, `--project-directory '/home/me/My Stuff/it'\''s/docker'`) || !strings.Contains(c, `--file '/home/me/My Stuff/it'\''s/docker/compose.yaml'`) {
+		t.Errorf("posix: %s", c)
+	}
+	s.Dir = `C:\Users\Me Too\it's\docker`
+	goos = "windows"
+	if c := s.composeCommand("logs keylatch"); !strings.Contains(c, `--project-directory 'C:\Users\Me Too\it''s\docker'`) || strings.Contains(c, "&&") {
+		t.Errorf("windows: %s", c)
+	}
+	if quoteArg("plain-name_1.2:3") != "plain-name_1.2:3" || quoteArg("") != "''" {
+		t.Error("plain words are quoted, or empty is not")
+	}
+}
+
+func TestDesktopSocketsAreStandardButStillMustBeYours(t *testing.T) {
+	for _, host := range []string{
+		"unix:///Users/me/.docker/run/docker.sock", "unix:///Users/me/.colima/default/docker.sock", "unix:///Users/me/.colima/work/docker.sock",
+		"unix:///Users/me/.orbstack/run/docker.sock", "unix:///Users/me/.rd/docker.sock",
+		"npipe:////./pipe/dockerDesktopLinuxEngine", "npipe:////./pipe/docker_engine",
+	} {
+		s := targetStack(t, host)
+		s.HomeDir = "/Users/me"
+		if _, err := s.Target(context.Background()); err != nil {
+			t.Errorf("%s asked a question: %v", host, err)
+		}
+	}
+	s := targetStack(t, "unix:///Users/me/.docker/run/docker.sock")
+	s.HomeDir = "/Users/me"
+	s.Owner = func(string) (int, error) { return 501, nil }
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
+		t.Errorf("a standard socket of someone else was accepted: %v", err)
+	}
+	s = targetStack(t, "unix:///Users/other/.docker/run/docker.sock")
+	s.HomeDir = "/Users/me"
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+		t.Errorf("another user's home was standard: %v", err)
+	}
+}
+
+func TestAConfirmedSocketIsRememberedUntilItChanges(t *testing.T) {
+	s := targetStack(t, "unix:///home/me/odd.sock")
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+		t.Fatal(err)
+	}
+	if err := s.Confirm("unix:///home/me/odd.sock"); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(s.Dir, confirmedFile))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("the answer is stored loosely: %v %v", fi, err)
+	}
+	again := targetStack(t, "unix:///home/me/odd.sock")
+	again.Dir = s.Dir
+	if _, err := again.Target(context.Background()); err != nil {
+		t.Fatalf("a remembered answer asked again: %v", err)
+	}
+	other := targetStack(t, "unix:///home/me/other.sock")
+	other.Dir = s.Dir
+	if _, err := other.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+		t.Fatalf("a changed socket did not ask again: %v", err)
+	}
+	someone := targetStack(t, "unix:///home/me/odd.sock")
+	someone.Dir = s.Dir
+	someone.Owner = func(string) (int, error) { return 1001, nil }
+	if _, err := someone.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
+		t.Fatalf("a remembered answer overrode the owner check: %v", err)
 	}
 }

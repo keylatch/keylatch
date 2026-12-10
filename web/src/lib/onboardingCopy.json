@@ -329,7 +329,7 @@
     },
     {
       "code": "cannot_check",
-      "message": "Keylatch could not check what is already set up, so it changed nothing. Make sure Docker works, then run this again.",
+      "message": "Keylatch could not check what is already set up, so it changed nothing. Run docker info: if it shows an error, fix that first. Then run keylatch setup docker again.",
       "next": "keylatch setup docker"
     },
     {
