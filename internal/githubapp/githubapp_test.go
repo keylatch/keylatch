@@ -589,3 +589,26 @@ func TestAddressIsShownAgainWhenNothingComesBack(t *testing.T) {
 		t.Fatalf("shown %v", shown)
 	}
 }
+
+func TestAddressIsNotShownAgainOnceGitHubAnswered(t *testing.T) {
+	f := githubapptest.New(t)
+	f.OnInstalled = func() {
+		time.Sleep(300 * time.Millisecond)
+		f.AddInstall(githubapptest.Install{ID: 7, Login: "octo", Repos: []string{"octo/app"}})
+	}
+	var mu sync.Mutex
+	shown := 0
+	c := cfg(f)
+	c.HintAfter = 150 * time.Millisecond
+	c.ShowURL = func(string) { mu.Lock(); shown++; mu.Unlock() }
+	res, err := Create(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Zero()
+	mu.Lock()
+	defer mu.Unlock()
+	if shown != 0 {
+		t.Fatalf("shown %d times after GitHub answered", shown)
+	}
+}

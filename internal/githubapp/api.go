@@ -248,3 +248,40 @@ func checkRepo(ctx context.Context, s *strategies.GitHubAppInstallationStrategy,
 	tok.Zero()
 	return ""
 }
+
+// AppOwner returns who owns the App the strategy signs for: the account's
+// login and whether it is a "User" or an "Organization". Both are empty when
+// GitHub does not say.
+func (a API) AppOwner(ctx context.Context, s *strategies.GitHubAppInstallationStrategy) (login, kind string) {
+	jwt, err := s.SignedAppJWT()
+	if err != nil {
+		return "", ""
+	}
+	status, body, err := a.do(ctx, http.MethodGet, "/app", jwt)
+	if err != nil || status != http.StatusOK {
+		return "", ""
+	}
+	var reply struct {
+		Owner struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"owner"`
+	}
+	if json.Unmarshal(body, &reply) != nil || !orgRE.MatchString(reply.Owner.Login) {
+		return "", ""
+	}
+	return reply.Owner.Login, reply.Owner.Type
+}
+
+// InstallationsPage is where the person chooses which repositories an App may
+// use: under the organization's pages when an organization owns it.
+func InstallationsPage(webBase, owner, kind string) string {
+	if webBase == "" {
+		webBase = DefaultWebBase
+	}
+	webBase = strings.TrimRight(webBase, "/")
+	if kind == "Organization" && orgRE.MatchString(owner) {
+		return webBase + "/organizations/" + owner + "/settings/installations"
+	}
+	return webBase + "/settings/installations"
+}

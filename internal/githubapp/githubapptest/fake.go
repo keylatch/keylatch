@@ -188,6 +188,21 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			"owner": map[string]any{"login": login, "type": typ},
 			"pem":   f.PEM, "client_secret": ClientSecret, "webhook_secret": WebhookSecret,
 		})
+	case r.Method == http.MethodGet && p == "/app":
+		if !f.appJWT(r) {
+			http.Error(w, "bad jwt", http.StatusUnauthorized)
+			return
+		}
+		f.mu.Lock()
+		login, typ := f.OwnerLogin, f.OwnerType
+		f.mu.Unlock()
+		if login == "" {
+			login = "octo"
+		}
+		if typ == "" {
+			typ = "User"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"owner": map[string]any{"login": login, "type": typ}})
 	case r.Method == http.MethodGet && p == "/app/installations":
 		if !f.appJWT(r) {
 			http.Error(w, "bad jwt", http.StatusUnauthorized)

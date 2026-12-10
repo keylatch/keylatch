@@ -181,7 +181,7 @@ A build without the list, such as a development build, does not suggest the desk
 | github_not_approved | The new GitHub App was not saved because it was not approved. | keylatch setup github |
 | github_not_connected | GitHub is not connected. | keylatch setup github |
 | github_not_installed | The GitHub App was created but not installed on a repository in time, so nothing was saved. | keylatch setup github |
-| github_partial | Some repositories do not work. | keylatch setup github --replace |
+| github_partial | Some repositories do not work. | keylatch setup github |
 | github_timeout | GitHub did not answer within ten minutes, so nothing was saved. | keylatch setup github |
 | input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
 | key_required | Paste the provider's key to connect it. | keylatch connection add &lt;provider&gt; |

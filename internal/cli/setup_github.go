@@ -145,6 +145,7 @@ type githubSetup struct {
 	// the new one is in.
 	hadOld   bool
 	replaced bool
+	old      *snapshot
 }
 
 // githubScreen prints the progress lines. The engine's own failure line is
@@ -266,6 +267,12 @@ func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) (retErr e
 	case err == nil && !g.replace:
 		return nil
 	case err == nil:
+		snap, serr := g.snapshot(ctx)
+		if serr != nil {
+			return onboarding.ErrVaultLocked.With(serr)
+		}
+		defer snap.wipe()
+		g.old = snap
 		g.hadOld = true
 	case !errors.Is(err, onboarding.ErrGitHubNotConnected):
 		return err
@@ -313,6 +320,7 @@ func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) (retErr e
 
 	if g.hadOld {
 		if err := connections.Delete(ctx, githubConnection, "", githubNamespace, g.store); err != nil {
+			g.putBack(ctx)
 			return onboarding.ErrGitHubFailed.With(err)
 		}
 	}
@@ -328,6 +336,11 @@ func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) (retErr e
 	if err != nil {
 		if errors.Is(err, connections.ErrConnectionExists) {
 			return onboarding.ErrGitHubExists
+		}
+		if g.hadOld {
+			// The stored connection was taken away to make room: put it back.
+			g.putBack(ctx)
+			return onboarding.ErrConnectVerifyFailed.With(err)
 		}
 		// Another process made a connection meanwhile: leave everything, since
 		// what is stored may be theirs, and say so.
@@ -443,10 +456,15 @@ func (g *githubSetup) prove(ctx context.Context) error {
 		return onboarding.ErrGitHubNotConnected
 	}
 	total, bad := 0, 0
-	for _, owner := range owners {
+	page := githubapp.InstallationsPage(g.cfg.WebBase, "", "")
+	for i, owner := range owners {
 		s, err := mintsession.LoadGitHubApp(ctx, g.store, githubNamespace, tmpl.Category, githubConnection, owner+"/", g.apiBase())
 		if err != nil {
 			return onboarding.ErrGitHubCannotCheck.With(err)
+		}
+		if i == 0 {
+			login, kind := githubapp.API{Base: g.apiBase(), HTTP: g.cfg.HTTP}.AppOwner(ctx, s)
+			page = githubapp.InstallationsPage(g.cfg.WebBase, login, kind)
 		}
 		rep, err := githubapp.Inspect(ctx, s, githubapp.API{Base: g.apiBase(), HTTP: g.cfg.HTTP})
 		if err != nil {
@@ -466,7 +484,7 @@ func (g *githubSetup) prove(ctx context.Context) error {
 	}
 	if bad > 0 {
 		e := *onboarding.ErrGitHubPartial
-		e.Message = fmt.Sprintf("%d of %d repositories work. Choose which repositories the App may use at %s.", total, total+bad, g.installationsPage())
+		e.Message = fmt.Sprintf("%d of %d repositories work. Choose which repositories the App may use at %s, then run this again.", total, total+bad, page)
 		return &e
 	}
 	noun := "repositories"
@@ -504,14 +522,6 @@ func (g *githubSetup) reachable(ctx context.Context) ([]string, error) {
 	return slices.Compact(repos), nil
 }
 
-func (g *githubSetup) installationsPage() string {
-	base := g.cfg.WebBase
-	if base == "" {
-		base = githubapp.DefaultWebBase
-	}
-	return strings.TrimRight(base, "/") + "/settings/installations"
-}
-
 // refuseOrg stops --org when a connection is stored, saying whose it is.
 func (g *githubSetup) refuseOrg(ctx context.Context) error {
 	who := "GitHub"
@@ -523,4 +533,63 @@ func (g *githubSetup) refuseOrg(ctx context.Context) error {
 	fmt.Fprintf(g.out, "  %s  GitHub is already connected as %s, so --org %s was not used.\nNext: keylatch setup github --org %s --replace\n",
 		onboarding.MarkFailed, who, g.cfg.Org, g.cfg.Org)
 	return reported(exitcode.UserError, nil)
+}
+
+// snapshot is every stored value of the connection, kept in memory so a
+// replacement that fails can put it back.
+type snapshot struct {
+	paths  []string
+	values map[string][]byte
+	metas  map[string]backend.Meta
+}
+
+func (s *snapshot) wipe() {
+	for _, v := range s.values {
+		clear(v)
+	}
+}
+
+func (g *githubSetup) snapshot(ctx context.Context) (*snapshot, error) {
+	tmpl, err := g.template()
+	if err != nil {
+		return nil, err
+	}
+	prefix := githubConnectionPrefix(tmpl.Category)
+	entries, err := g.store.List(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	s := &snapshot{values: map[string][]byte{}, metas: map[string]backend.Meta{}}
+	for _, e := range entries {
+		v, m, err := g.store.Get(ctx, e.Path)
+		if err != nil {
+			s.wipe()
+			return nil, err
+		}
+		s.paths = append(s.paths, e.Path)
+		s.values[e.Path], s.metas[e.Path] = v, m
+	}
+	return s, nil
+}
+
+func githubConnectionPrefix(category string) string {
+	return githubNamespace + "/" + category + "/" + githubConnection + "/"
+}
+
+// putBack removes whatever the failed replacement wrote and writes the old
+// connection again, then says which of the two the person has.
+func (g *githubSetup) putBack(ctx context.Context) {
+	// The run may have been stopped; the old connection is restored anyway.
+	ctx = context.WithoutCancel(ctx)
+	failed := connections.Delete(ctx, githubConnection, "", githubNamespace, g.store) != nil
+	for _, p := range g.old.paths {
+		if g.store.Set(ctx, p, g.old.values[p], g.old.metas[p]) != nil {
+			failed = true
+		}
+	}
+	if failed {
+		g.screen.problem("The new connection was not saved and the old one could not be put back completely. Connect again with: keylatch setup github --replace")
+		return
+	}
+	g.screen.problem("The new connection was not saved. The old one is back as it was.")
 }
