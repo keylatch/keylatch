@@ -8,6 +8,14 @@ import (
 	"testing"
 )
 
+// keptTestVars are the switches that choose what a test run does; they lead to
+// no configuration.
+var keptTestVars = map[string]bool{
+	"KEYLATCH_TEST_OS_KEYSTORE": true,
+	"KEYLATCH_UPDATE_REFERENCE": true,
+	"KEYLATCH_UPDATE_SURFACE":   true,
+}
+
 // Every test binary of this package starts with a throwaway home: the
 // operator's home (which keylatch reads from the user database, not from
 // $HOME), $HOME and the XDG config directory all point at a temporary
@@ -38,7 +46,7 @@ func init() {
 			}
 		}
 		for _, kv := range os.Environ() {
-			if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "KEYLATCH_") {
+			if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "KEYLATCH_") && !keptTestVars[k] {
 				_ = os.Unsetenv(k)
 			}
 		}
@@ -47,6 +55,13 @@ func init() {
 	home, err := os.MkdirTemp("", "keylatch-cli-home-*")
 	if err != nil {
 		panic(err)
+	}
+	operatorHome = func() (string, error) { return home, nil }
+	noService := func(...string) ([]byte, error) { return nil, errors.New("no service manager in tests") }
+	systemctlRunFunc, loginctlRunFunc, launchctlRunFunc = noService, noService, noService
+	// The OS keystore belongs to the real home: macOS finds the login keychain there.
+	if os.Getenv("KEYLATCH_TEST_OS_KEYSTORE") != "" {
+		return
 	}
 	for k, v := range map[string]string{
 		"HOME":            home,
@@ -60,12 +75,12 @@ func init() {
 			panic(err)
 		}
 	}
-	operatorHome = func() (string, error) { return home, nil }
-	noService := func(...string) ([]byte, error) { return nil, errors.New("no service manager in tests") }
-	systemctlRunFunc, loginctlRunFunc, launchctlRunFunc = noService, noService, noService
 }
 
 func TestTestBinaryNeverSeesTheRealHome(t *testing.T) {
+	if os.Getenv("KEYLATCH_TEST_OS_KEYSTORE") != "" {
+		t.Skip("the OS keystore needs the real home")
+	}
 	tmp := os.TempDir()
 	home, err := operatorHome()
 	if err != nil || !strings.HasPrefix(home, tmp) {
