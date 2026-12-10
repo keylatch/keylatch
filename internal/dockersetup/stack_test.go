@@ -778,13 +778,21 @@ func TestTargetFailsClosedWhenTheContextCannotBeRead(t *testing.T) {
 	}
 }
 
+// dockerName is the file name of the docker program on this system.
+func dockerName() string {
+	if runtime.GOOS == "windows" {
+		return "docker.exe"
+	}
+	return "docker"
+}
+
 func fakeDockerOnPath(t *testing.T, mode os.FileMode) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, mode); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, dockerName()), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
@@ -794,15 +802,17 @@ func fakeDockerOnPath(t *testing.T, mode os.FileMode) string {
 func TestNewExecResolvesOneAbsolutePath(t *testing.T) {
 	dir := fakeDockerOnPath(t, 0o755)
 	e, err := NewExec()
-	if err != nil || e.Path() != filepath.Join(dir, "docker") {
+	if err != nil || e.Path() != filepath.Join(dir, dockerName()) {
 		t.Fatalf("exec = %v, %v", e, err)
 	}
 }
 
 func TestNewExecRefusesAWorldWritableDirectoryAndARelativePath(t *testing.T) {
-	fakeDockerOnPath(t, 0o777)
-	if _, err := NewExec(); !errors.Is(err, onboarding.ErrDockerBinary) {
-		t.Fatalf("a world-writable directory: %v", err)
+	if runtime.GOOS != "windows" { // Windows has no permission bits to read
+		fakeDockerOnPath(t, 0o777)
+		if _, err := NewExec(); !errors.Is(err, onboarding.ErrDockerBinary) {
+			t.Fatalf("a world-writable directory: %v", err)
+		}
 	}
 	dir := fakeDockerOnPath(t, 0o755)
 	t.Chdir(dir)
@@ -888,7 +898,7 @@ func TestTheRecipeReplacesASymlinkAndNeverWritesThroughIt(t *testing.T) {
 	}
 	for _, n := range []string{"compose.yaml", ".env"} {
 		fi, err := os.Lstat(filepath.Join(s.Dir, n))
-		if err != nil || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm() != 0o600 {
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 			t.Fatalf("%s: %v %v", n, fi, err)
 		}
 	}
@@ -1083,7 +1093,7 @@ func TestPrintedCommandsAreQuotedForThePersonsShell(t *testing.T) {
 	s := newStack(t, &fakeDocker{})
 	s.Dir = "/home/me/My Stuff/it's/docker"
 	goos = "linux"
-	if c := s.composeCommand("logs keylatch"); !strings.Contains(c, `--project-directory '/home/me/My Stuff/it'\''s/docker'`) || !strings.Contains(c, `--file '/home/me/My Stuff/it'\''s/docker`+string(filepath.Separator)+`compose.yaml'`) {
+	if c := s.composeCommand("logs keylatch"); !strings.Contains(c, `--project-directory '/home/me/My Stuff/it'\''s/docker'`) || !strings.Contains(c, `--file '/home/me/My Stuff/it'\''s/docker/compose.yaml'`) {
 		t.Errorf("posix: %s", c)
 	}
 	s.Dir = `C:\Users\Me Too\it's\docker`
@@ -1130,7 +1140,7 @@ func TestAConfirmedSocketIsRememberedUntilItChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(filepath.Join(s.Dir, confirmedFile))
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Fatalf("the answer is stored loosely: %v %v", fi, err)
 	}
 	again := targetStack(t, unixHost("/home/me/odd.sock"))
@@ -1148,5 +1158,33 @@ func TestAConfirmedSocketIsRememberedUntilItChanges(t *testing.T) {
 	someone.Owner = func(string) (int, error) { return 1001, nil }
 	if _, err := someone.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
 		t.Fatalf("a remembered answer overrode the owner check: %v", err)
+	}
+}
+
+func TestOnWindowsTheFolderOfDockerIsNotRefusedForItsPermissionBits(t *testing.T) {
+	defer func(g string) { goos = g }(goos)
+	fakeDockerOnPath(t, 0o777) // what Windows reports for every folder
+	goos = "linux"
+	if _, err := NewExec(); !errors.Is(err, onboarding.ErrDockerBinary) {
+		t.Fatalf("a world-writable folder is refused where bits mean something: %v", err)
+	}
+	goos = "windows"
+	if _, err := NewExec(); err != nil {
+		t.Fatalf("every Windows folder looks world-writable, so docker could never run: %v", err)
+	}
+}
+
+func TestPrintedPathsUseTheSeparatorOfTheSystem(t *testing.T) {
+	defer func(g string) { goos = g }(goos)
+	s := newStack(t, &fakeDocker{})
+	s.Dir = `C:\Users\Me\keylatch\docker`
+	goos = "windows"
+	if c := s.composeCommand("ps"); !strings.Contains(c, `--file 'C:\Users\Me\keylatch\docker\compose.yaml'`) {
+		t.Errorf("windows: %s", c)
+	}
+	s.Dir = "/home/me/docker"
+	goos = "linux"
+	if c := s.composeCommand("ps"); !strings.Contains(c, "--file /home/me/docker/compose.yaml") {
+		t.Errorf("linux: %s", c)
 	}
 }

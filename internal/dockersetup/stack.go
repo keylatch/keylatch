@@ -435,7 +435,16 @@ func tokenRefused(status int, code string) bool {
 
 func (s *Stack) composeCommand(args string) string {
 	return "docker compose --project-name " + quoteArg(s.Project) + " --project-directory " + quoteArg(s.Dir) +
-		" --file " + quoteArg(filepath.Join(s.Dir, "compose.yaml")) + " " + args
+		" --file " + quoteArg(joinFor(s.Dir, "compose.yaml")) + " " + args
+}
+
+// joinFor joins a folder and a file name the way the person's system writes
+// paths, so a command shown to the person uses the system's own separator.
+func joinFor(dir, name string) string {
+	if goos == "windows" {
+		return strings.TrimRight(dir, `\/`) + `\` + name
+	}
+	return strings.TrimRight(dir, "/") + "/" + name
 }
 
 // goos is the system the commands are written for. Tests change it.

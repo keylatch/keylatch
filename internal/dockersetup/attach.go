@@ -120,6 +120,8 @@ type Attach struct {
 	// that the person confirmed or picked it, and that the person accepted its
 	// weakened confinement.
 	exact, confirmed, accepted bool
+	// goos is the system of the person's computer; empty means this one.
+	goos string
 }
 
 func (a *Attach) fail(e *onboarding.NextStepError, cause error) error {
@@ -214,7 +216,7 @@ func (a *Attach) Choose(ctx context.Context, ask onboarding.Asker) error {
 
 func (a *Attach) use(c candidate) {
 	a.ref, a.folder, a.exact = c.id, c.folder, c.exact
-	a.title = `the dev container for "` + filepath.Base(c.folder) + `"`
+	a.title = `the dev container for "` + baseOf(c.folder) + `"`
 }
 
 // lookup lists the running containers that carry the folder label and keeps
@@ -225,10 +227,7 @@ func (a *Attach) lookup(ctx context.Context) error {
 	if err != nil {
 		return onboarding.ErrDockerStopped.With(err)
 	}
-	here := []string{key(filepath.Clean(a.Folder))}
-	if real, err := filepath.EvalSymlinks(a.Folder); err == nil {
-		here = append(here, key(real))
-	}
+	here := a.hostKeys(a.Folder)
 	best := -1
 	a.cands = nil
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -236,17 +235,13 @@ func (a *Attach) lookup(ctx context.Context) error {
 		if len(f) != 3 || !containerIDRE.MatchString(f[0]) {
 			continue
 		}
-		folder := filepath.Clean(f[2])
+		folder := strings.TrimRight(f[2], `/\`)
 		depth, exact := -1, false
 		// The label may spell the folder another way than the shell does (a
 		// short name on Windows, a link), so the folder is compared as written
 		// and as it resolves.
-		spellings := []string{key(folder)}
-		if r, err := filepath.EvalSymlinks(folder); err == nil {
-			spellings = append(spellings, key(r))
-		}
-		for _, h := range here {
-			for _, sp := range spellings {
+		for _, sp := range a.hostKeys(folder) {
+			for _, h := range here {
 				if within(h, sp) && len(folder) > depth {
 					depth = len(folder)
 				}
@@ -264,24 +259,54 @@ func (a *Attach) lookup(ctx context.Context) error {
 	return nil
 }
 
-// foldPaths is set where file names do not tell capitals apart, so a label
-// that says c:\\work and a folder that is C:\\work are the same folder.
-var foldPaths = runtime.GOOS == "windows"
+// os is the system the person's computer runs. Tests set it to run the rules of
+// another system.
+func (a *Attach) os() string {
+	if a.goos != "" {
+		return a.goos
+	}
+	return runtime.GOOS
+}
 
-// key is a folder as it is compared with another.
-func key(p string) string {
-	if foldPaths {
-		return strings.ToLower(p)
+// foldsCase reports a system whose file names do not tell capitals apart.
+func (a *Attach) foldsCase() bool { return a.os() == "windows" || a.os() == "darwin" }
+
+// slashed is a path of the person's computer with slashes, cleaned, and
+// lower-cased where capitals do not matter.
+func (a *Attach) slashed(p string) string {
+	p = path.Clean(strings.ReplaceAll(p, `\`, "/"))
+	if a.foldsCase() {
+		p = strings.ToLower(p)
 	}
 	return p
 }
 
-// within reports whether p is dir or lies under it.
+// hostKeys are the spellings of a folder of the person's computer that it is
+// compared by: as written, and, on the computer the command runs on, as its
+// links resolve.
+func (a *Attach) hostKeys(p string) []string {
+	keys := []string{a.slashed(p)}
+	if a.os() == runtime.GOOS {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			keys = append(keys, a.slashed(r))
+		}
+	}
+	return keys
+}
+
+// baseOf is the last element of a folder of the person's computer, whichever
+// slashes it is written with.
+func baseOf(p string) string { return path.Base(strings.ReplaceAll(p, `\`, "/")) }
+
+// within reports whether p is dir or lies under it. Both are slash paths:
+// inside a container and Docker's own machine that is so on every system, and
+// paths of the person's computer are turned into slash paths before they are
+// compared.
 func within(p, dir string) bool {
 	if p == dir {
 		return true
 	}
-	return strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
+	return strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
 
 // inspect reads the container and keeps its exact id, so nothing later can be
@@ -380,74 +405,97 @@ func (a *Attach) failWith(e *onboarding.NextStepError, change string) error {
 // computer than the default one. Sandboxing runtimes such as gVisor and Kata
 // give less and are allowed.
 var weakRuntime = map[string]bool{"nvidia": true, "nvidia-container-runtime": true}
+var (
+	driveRE = regexp.MustCompile(`^[A-Za-z]:(/|$)`)
+	// desktopMounts are where Docker Desktop shows the drives of a Windows computer.
+	desktopMounts = []string{"/run/desktop/mnt/host/", "/mnt/host/"}
+)
+
+// sourceKeys places a bind source on the person's computer. It returns the
+// spellings to compare, and false when the source cannot be placed there, so
+// it must be refused: inside Docker's own machine a source is a folder that
+// holds Docker's data, not the person's files.
+//
+// A source can be a drive path of Windows, a path of Docker Desktop that
+// stands for a Windows drive (/run/desktop/mnt/host/c/...) or for a macOS
+// folder (/host_mnt/...), or a path of the computer itself on Linux and macOS.
+// On Windows a path that starts with a slash and is none of those is inside
+// Docker's machine.
+func (a *Attach) sourceKeys(src string) ([]string, bool) {
+	s := strings.ReplaceAll(src, `\`, "/")
+	switch {
+	case strings.HasPrefix(s, "//"):
+		return nil, false // a network share or a device path
+	case driveRE.MatchString(s):
+		if a.os() != "windows" {
+			return nil, false
+		}
+		return a.hostKeys(src), true
+	case strings.HasPrefix(s, "/"):
+		c := path.Clean(s)
+		if a.os() == "windows" {
+			for _, pre := range desktopMounts {
+				if rest, ok := strings.CutPrefix(c, pre); ok {
+					drive, tail, _ := strings.Cut(rest, "/")
+					if len(drive) == 1 && drive[0] < 0x80 {
+						return a.hostKeys(drive + ":/" + tail), true
+					}
+				}
+			}
+			return nil, false
+		}
+		keys := a.hostKeys(src)
+		if rest, ok := strings.CutPrefix(c, "/host_mnt"); ok && strings.HasPrefix(rest, "/") {
+			keys = append(keys, a.hostKeys(rest)...)
+		}
+		return keys, true
+	}
+	return nil, false
+}
 
 // whole are folders that are refused as a mount themselves, and below which
-// anything is allowed; they hold every user's files or the system's.
-var whole = []string{"/home", "/Users", "/root", "/etc", "/dev"}
-
-// tree are folders that are refused with everything below them.
-var tree = []string{"/proc", "/sys", "/boot", "/etc/docker", "/etc/keylatch", "/var/lib/keylatch"}
+// anything is allowed; they hold every user's files or the system's. tree are
+// folders refused with everything below them. Both are paths on Linux and macOS.
+var (
+	whole = []string{"/home", "/Users", "/root", "/etc", "/dev"}
+	tree  = []string{"/proc", "/sys", "/boot", "/etc/docker", "/etc/keylatch", "/var/lib/keylatch"}
+)
 
 // reachesState reports a bind source that is, holds or lies under a folder
-// with Keylatch's state, or is one of the system folders that hold it. Links
-// on this computer are followed, so a link cannot hide where it leads, and the
-// paths Docker Desktop shows for folders of Windows and macOS are read as the
-// folders they stand for. Capitals do not matter where file names ignore them.
+// with Keylatch's state, one of the system folders that hold it, or a place
+// that cannot be told from one. Links on this computer are followed, so a link
+// cannot hide where it leads. Capitals do not matter where file names ignore
+// them.
 func (a *Attach) reachesState(src string) bool {
 	if src == "" {
 		return false
 	}
-	real := func(p string) string {
-		p = filepath.Clean(p)
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r
-		}
-		return p
+	keys, ok := a.sourceKeys(src)
+	if !ok {
+		return true
 	}
-	var got []string
-	for _, f := range hostForms(src) {
-		got = append(got, filepath.Clean(f), real(f))
+	var protected []string
+	for _, p := range a.Stack.Protected {
+		protected = append(protected, a.hostKeys(p)...)
 	}
-	for _, g := range got {
-		slash := path.Clean(filepath.ToSlash(g))
+	for _, k := range keys {
 		for _, w := range whole {
-			if key(slash) == key(w) {
+			if k == a.slashed(w) {
 				return true
 			}
 		}
 		for _, t := range tree {
-			if within(key(slash), key(t)) {
+			if within(k, a.slashed(t)) {
 				return true
 			}
 		}
-		for _, p := range a.Stack.Protected {
-			for _, pp := range []string{filepath.Clean(p), real(p)} {
-				if within(key(g), key(pp)) || within(key(pp), key(g)) {
-					return true
-				}
+		for _, pp := range protected {
+			if within(k, pp) || within(pp, k) {
+				return true
 			}
 		}
 	}
 	return false
-}
-
-// hostForms returns a bind source and the folder it stands for on the host
-// when Docker Desktop shows it through its own mount point.
-func hostForms(src string) []string {
-	forms := []string{src}
-	p := path.Clean(strings.ReplaceAll(src, `\`, "/"))
-	if rest, ok := strings.CutPrefix(p, "/host_mnt"); ok && strings.HasPrefix(rest, "/") {
-		forms = append(forms, rest)
-	}
-	for _, pre := range []string{"/run/desktop/mnt/host/", "/mnt/host/", "/mnt/"} {
-		if rest, ok := strings.CutPrefix(p, pre); ok {
-			drive, tail, _ := strings.Cut(rest, "/")
-			if len(drive) == 1 {
-				forms = append(forms, strings.ToUpper(drive)+":"+filepath.FromSlash("/"+tail))
-			}
-		}
-	}
-	return forms
 }
 
 // weakened names the protections Docker applies to a container that are
@@ -679,7 +727,7 @@ var nameChars = regexp.MustCompile(`[^a-z0-9]+`)
 func (a *Attach) Actor() string {
 	key, base := "agent:"+strings.TrimPrefix(a.info.Name, "/"), strings.TrimPrefix(a.info.Name, "/")
 	if a.folder != "" {
-		key, base = "folder:"+a.folder, filepath.Base(a.folder)
+		key, base = "folder:"+a.folder, baseOf(a.folder)
 	}
 	base = strings.Trim(nameChars.ReplaceAllString(strings.ToLower(base), "-"), "-")
 	if len(base) > 24 {
