@@ -16,13 +16,13 @@ const crashTraceName = "crash.log"
 // TraceCrashes makes the Go runtime write the report of a panic or a fatal
 // error that ends the process to crash.log in the state directory, readable
 // only by the account that runs the service, and on Windows the system and the
-// administrators. The report of the crash before the last one is
-// kept as crash.log.old and nothing older, so the files stay small. The
-// traceback stays at the runtime's default, the crashing goroutine only: it
-// holds function names, source lines, argument words and the panic message,
-// never a copy of a stored value, and the process takes no core dump. It does
-// not catch the crash: the process still ends, and the service manager restarts
-// it.
+// administrators. The report of the crash before the last one is kept as
+// crash.log.old and nothing older, so the files stay small. The traceback
+// stays at the runtime's default, the crashing goroutine only: function names,
+// source lines and argument words. Its panic message can quote whatever the
+// panicking code put in it, so code that handles values must not panic with
+// one. The process takes no core dump. This does not catch the crash: the
+// process still ends, and the service manager restarts it.
 func TraceCrashes(stateRoot string) error {
 	path := filepath.Join(stateRoot, crashTraceName)
 	if info, err := os.Lstat(path); err == nil {
