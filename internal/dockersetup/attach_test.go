@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -513,14 +515,7 @@ func TestTryNeedsAnOKAnswerFromInside(t *testing.T) {
 	}
 }
 
-func exitCode127(t *testing.T) error {
-	t.Helper()
-	err := exec.Command("sh", "-c", "exit 127").Run()
-	if err == nil {
-		t.Fatal("sh did not fail")
-	}
-	return &ExitError{Err: err}
-}
+func exitCode127(t *testing.T) error { return &ExitError{Err: exitWith(t, 127)} }
 
 func TestAFailureShowsTheCommandToRepeat(t *testing.T) {
 	_, a := newAttachWorld(t, nil...)
@@ -592,28 +587,25 @@ func TestMountsOfKeylatchsOwnStateAreRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink(state, root+"/elsewhere/link"); err != nil {
-		t.Fatal(err)
+	sources := map[string]string{
+		"the state":         state,
+		"below the state":   state + "/docker",
+		"the home folder":   root + "/home/me",
+		"the config folder": root + "/home/me/.config",
+		"/home":             "/home",
+		"/Users":            "/Users",
+		"/root":             "/root",
+		"/etc":              "/etc",
+		"/dev":              "/dev",
+		"/proc/1":           "/proc/1",
+		"/sys/kernel":       "/sys/kernel",
+		"/boot":             "/boot",
 	}
-	if err := os.Symlink(root+"/home/me", root+"/elsewhere/homelink"); err != nil {
-		t.Fatal(err)
+	// Making a link needs a right that a Windows account may not have.
+	if os.Symlink(state, root+"/elsewhere/link") == nil && os.Symlink(root+"/home/me", root+"/elsewhere/homelink") == nil {
+		sources["a link to it"], sources["a link to the home"] = root+"/elsewhere/link", root+"/elsewhere/homelink"
 	}
-	for name, src := range map[string]string{
-		"the state":          state,
-		"below the state":    state + "/docker",
-		"the home folder":    root + "/home/me",
-		"the config folder":  root + "/home/me/.config",
-		"a link to it":       root + "/elsewhere/link",
-		"a link to the home": root + "/elsewhere/homelink",
-		"/home":              "/home",
-		"/Users":             "/Users",
-		"/root":              "/root",
-		"/etc":               "/etc",
-		"/dev":               "/dev",
-		"/proc/1":            "/proc/1",
-		"/sys/kernel":        "/sys/kernel",
-		"/boot":              "/boot",
-	} {
+	for name, src := range sources {
 		t.Run(name, func(t *testing.T) {
 			_, a := newAttachWorld(t, newBox(boxID, "c").mount("", src, "/mnt/x"))
 			a.Stack.Protected = []string{state}
@@ -830,13 +822,24 @@ func TestALinkThatLeadsOutOfTheHomeIsNotWrittenThrough(t *testing.T) {
 	}
 }
 
+// exitWith is the error of a program that ended with code, made by running
+// this test binary, so it needs no shell.
 func exitWith(t *testing.T, code int) error {
 	t.Helper()
-	err := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperExitsWithTheGivenCode$")
+	cmd.Env = append(os.Environ(), "KEYLATCH_HELPER_EXIT="+strconv.Itoa(code))
+	err := cmd.Run()
 	if err == nil {
-		t.Fatal("sh did not fail")
+		t.Fatal("the helper did not fail")
 	}
 	return err
+}
+
+func TestHelperExitsWithTheGivenCode(t *testing.T) {
+	if v := os.Getenv("KEYLATCH_HELPER_EXIT"); v != "" {
+		n, _ := strconv.Atoi(v)
+		os.Exit(n)
+	}
 }
 
 func TestWhatTheContainerSaysIsCappedTimedAndChecked(t *testing.T) {
@@ -976,5 +979,37 @@ func TestOnWindowsADriveLetterDoesNotNeedTheSameCase(t *testing.T) {
 	w.list(boxID + "\tx\t/work/app")
 	if err := a.Find(context.Background()); !errors.Is(err, onboarding.ErrDevContainerNone) {
 		t.Fatalf("case must matter elsewhere: %v", err)
+	}
+}
+
+func TestDockerDesktopsOwnPathsAreReadAsTheFoldersTheyStandFor(t *testing.T) {
+	forms := hostForms("/run/desktop/mnt/host/c/Users/me")
+	want := "C:" + filepath.FromSlash("/Users/me")
+	if !slices.Contains(forms, want) {
+		t.Fatalf("forms = %q, want %q", forms, want)
+	}
+	if got := hostForms(`D:\work`); len(got) != 1 {
+		t.Fatalf("a Windows path is its own form: %q", got)
+	}
+	_, a := newAttachWorld(t, newBox(boxID, "c"))
+	a.Stack.Protected = []string{"/Users/me/.config/keylatch"}
+	for _, src := range []string{"/host_mnt/Users/me", "/host_mnt/Users/me/.config/keylatch/docker"} {
+		if !a.reachesState(src) {
+			t.Errorf("%s was not refused", src)
+		}
+	}
+	if a.reachesState("/host_mnt/Users/me/project") {
+		t.Error("a project was refused")
+	}
+}
+
+func TestCapitalsDoNotMatterWhereFileNamesIgnoreThem(t *testing.T) {
+	old := foldPaths
+	foldPaths = true
+	t.Cleanup(func() { foldPaths = old })
+	_, a := newAttachWorld(t, newBox(boxID, "c"))
+	a.Stack.Protected = []string{"/Users/Me/.config/keylatch"}
+	if !a.reachesState("/users/me") || !a.reachesState("/USERS") || !a.reachesState("/PROC/1") {
+		t.Fatal("a different spelling got past")
 	}
 }

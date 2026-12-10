@@ -238,11 +238,20 @@ func (a *Attach) lookup(ctx context.Context) error {
 		}
 		folder := filepath.Clean(f[2])
 		depth, exact := -1, false
+		// The label may spell the folder another way than the shell does (a
+		// short name on Windows, a link), so the folder is compared as written
+		// and as it resolves.
+		spellings := []string{key(folder)}
+		if r, err := filepath.EvalSymlinks(folder); err == nil {
+			spellings = append(spellings, key(r))
+		}
 		for _, h := range here {
-			if within(h, key(folder)) && len(folder) > depth {
-				depth = len(folder)
+			for _, sp := range spellings {
+				if within(h, sp) && len(folder) > depth {
+					depth = len(folder)
+				}
+				exact = exact || h == sp
 			}
-			exact = exact || h == key(folder)
 		}
 		if depth < 0 || depth < best {
 			continue
@@ -381,7 +390,9 @@ var tree = []string{"/proc", "/sys", "/boot", "/etc/docker", "/etc/keylatch", "/
 
 // reachesState reports a bind source that is, holds or lies under a folder
 // with Keylatch's state, or is one of the system folders that hold it. Links
-// on this computer are followed, so a link cannot hide where it leads.
+// on this computer are followed, so a link cannot hide where it leads, and the
+// paths Docker Desktop shows for folders of Windows and macOS are read as the
+// folders they stand for. Capitals do not matter where file names ignore them.
 func (a *Attach) reachesState(src string) bool {
 	if src == "" {
 		return false
@@ -393,27 +404,50 @@ func (a *Attach) reachesState(src string) bool {
 		}
 		return p
 	}
-	got := []string{filepath.Clean(src), real(src)}
+	var got []string
+	for _, f := range hostForms(src) {
+		got = append(got, filepath.Clean(f), real(f))
+	}
 	for _, g := range got {
+		slash := path.Clean(filepath.ToSlash(g))
 		for _, w := range whole {
-			if g == w {
+			if key(slash) == key(w) {
 				return true
 			}
 		}
 		for _, t := range tree {
-			if within(g, t) {
+			if within(key(slash), key(t)) {
 				return true
 			}
 		}
 		for _, p := range a.Stack.Protected {
 			for _, pp := range []string{filepath.Clean(p), real(p)} {
-				if within(g, pp) || within(pp, g) {
+				if within(key(g), key(pp)) || within(key(pp), key(g)) {
 					return true
 				}
 			}
 		}
 	}
 	return false
+}
+
+// hostForms returns a bind source and the folder it stands for on the host
+// when Docker Desktop shows it through its own mount point.
+func hostForms(src string) []string {
+	forms := []string{src}
+	p := path.Clean(strings.ReplaceAll(src, `\`, "/"))
+	if rest, ok := strings.CutPrefix(p, "/host_mnt"); ok && strings.HasPrefix(rest, "/") {
+		forms = append(forms, rest)
+	}
+	for _, pre := range []string{"/run/desktop/mnt/host/", "/mnt/host/", "/mnt/"} {
+		if rest, ok := strings.CutPrefix(p, pre); ok {
+			drive, tail, _ := strings.Cut(rest, "/")
+			if len(drive) == 1 {
+				forms = append(forms, strings.ToUpper(drive)+":"+filepath.FromSlash("/"+tail))
+			}
+		}
+	}
+	return forms
 }
 
 // weakened names the protections Docker applies to a container that are
