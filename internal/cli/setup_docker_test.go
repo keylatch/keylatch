@@ -131,8 +131,12 @@ func dockerFixture(t *testing.T, w *dockerWorld, secrets ...string) {
 	cdIsolate(t)
 	t.Setenv("DOCKER_HOST", "")
 	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
-	prevRunner, prevTTY, prevHidden := dockerRunner, setupDockerTerminal, promptHiddenFn
-	t.Cleanup(func() { dockerRunner, setupDockerTerminal, promptHiddenFn = prevRunner, prevTTY, prevHidden })
+	prevRunner, prevTTY, prevHidden, prevOS := dockerRunner, setupDockerTerminal, promptHiddenFn, dockerOS
+	// The tests are about Linux paths unless a test says another system.
+	dockerOS = "linux"
+	t.Cleanup(func() {
+		dockerRunner, setupDockerTerminal, promptHiddenFn, dockerOS = prevRunner, prevTTY, prevHidden, prevOS
+	})
 	dockerRunner, setupDockerTerminal = w, func() bool { return true }
 	promptHiddenFn = func() ([]byte, error) {
 		if len(secrets) == 0 {

@@ -607,6 +607,7 @@ func TestMountsOfKeylatchsOwnStateAreRefused(t *testing.T) {
 	for name, src := range sources {
 		t.Run(name, func(t *testing.T) {
 			_, a := newAttachWorld(t, newBox(boxID, "c").mount("", src, "/mnt/x"))
+			a.goos = runtimeOS // real folders of this computer
 			a.Stack.Protected = []string{state}
 			a.Agent = "c"
 			if err := a.Find(context.Background()); !errors.Is(err, onboarding.ErrContainerControlsDocker) {
@@ -621,6 +622,7 @@ func TestMountsOfKeylatchsOwnStateAreRefused(t *testing.T) {
 			b = b.mount("", "/etc/ssl/certs", "/certs").mount("", "/dev/shm", "/dev/shm")
 		}
 		_, a := newAttachWorld(t, b)
+		a.goos = runtimeOS // real folders of this computer
 		a.Stack.Protected = []string{state}
 		a.Agent = "c"
 		if err := a.Find(context.Background()); err != nil {
