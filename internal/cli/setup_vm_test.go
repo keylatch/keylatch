@@ -936,7 +936,7 @@ func TestTheGatewayMakesALimitedApprovedToken(t *testing.T) {
 	require.Len(t, toks, 1)
 	tk := toks[0]
 	assert.Equal(t, id, tk.ID)
-	assert.Equal(t, []string{token.MintRepositoryCapability}, tk.Capabilities)
+	assert.Equal(t, []string{token.ProxyRepositoryCapability}, tk.Capabilities)
 	assert.Equal(t, []string{"octo/app", "octo/tools"}, tk.Repositories)
 	assert.NotEmpty(t, tk.Approval, "how the person approved is signed into the token")
 	require.NotNil(t, tk.RenewUntil)
