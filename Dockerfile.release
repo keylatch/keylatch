@@ -61,7 +61,7 @@ RUN set -eu; \
     printf '{"name":"@bitwarden/cli","version":"%s","license":"GPL-3.0-only","homepage":"https://github.com/bitwarden/clients/tree/cli-v%s/apps/cli","description":"Bitwarden CLI, installed as /usr/local/bin/bw. Listed here so SBOM tools record it."}\n' \
       "${BW_VERSION}" "${BW_VERSION}" > /out/licenses/bitwarden-cli/package.json
 
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/cc-debian13:nonroot
 
 COPY keylatch /keylatch
 COPY --from=bitwarden-cli /out/bin/bw /usr/local/bin/bw
