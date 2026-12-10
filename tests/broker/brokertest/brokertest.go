@@ -431,6 +431,12 @@ func LogServiceState(t *testing.T) {
 			// service names; the line they logged is the event's data.
 			{"powershell", "-NoProfile", "-NonInteractive", "-Command",
 				`Get-WinEvent -LogName Application -FilterXPath "*[System[Provider[@Name='keylatch' or @Name='keylatch-prompt' or @Name='keylatch-sandbox']]]" -MaxEvents 100 -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { '{0:o} {1} {2}' -f $_.TimeCreated, $_.ProviderName, (($_.Properties | ForEach-Object { $_.Value }) -join ' ') }`},
+			// The broker writes the report of a crash to its state directory; the
+			// service manager and the error reporting log that it ended.
+			{"powershell", "-NoProfile", "-NonInteractive", "-Command",
+				`foreach ($f in 'crash.log', 'crash.log.old') { $p = Join-Path $env:ProgramData "keylatch\$f"; if (Test-Path $p) { "== $p"; Get-Content -Raw $p } else { "no $p" } }`},
+			{"powershell", "-NoProfile", "-NonInteractive", "-Command",
+				`Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; Id=7031,7034} -MaxEvents 50 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'keylatch' } | Sort-Object TimeCreated | Format-List TimeCreated, Id, Message; Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001} -MaxEvents 50 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'keylatch' } | Sort-Object TimeCreated | Format-List TimeCreated, ProviderName, Id, Message`},
 		}
 	default:
 		cmds = [][]string{

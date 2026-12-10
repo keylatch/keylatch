@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"runtime"
@@ -72,6 +73,11 @@ Windows), so run it through the service manager, not from a shell.
 			}
 			if service || brokerd.IsWindowsService() {
 				return brokerd.RunServicePrepared(brokerd.WindowsServiceName, func() (func(ctx context.Context, args []string) error, error) {
+					// A service has no stderr to read: a crash goes to a file in the
+					// state directory. Failing to open it does not stop the broker.
+					if err := brokerd.TraceCrashes(stateRoot); err != nil {
+						slog.Warn("a crash of the service will leave no report", "error", err)
+					}
 					run, err := prepare()
 					if err != nil {
 						return nil, err
