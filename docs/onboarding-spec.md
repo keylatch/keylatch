@@ -142,15 +142,15 @@ A build without the list, such as a development build, does not suggest the desk
 | connect_verify_failed | Keylatch could not add this connection or could not verify it with the provider, so nothing was saved. | keylatch connection add |
 | container_connect | Keylatch could not connect the container to its network. | keylatch setup docker --agent &lt;container&gt; |
 | container_controls_docker | This container controls Docker, so Keylatch cannot protect your keys from it. | keylatch setup docker --agent &lt;container&gt; |
-| container_declined | You chose not to connect this container. | keylatch setup docker --agent &lt;container&gt; |
+| container_declined | You chose not to connect this container. Run this again and type yes to connect it. | keylatch setup docker --agent &lt;container&gt; |
 | container_deliver | Keylatch could not put the pass in the container. Its user needs a home folder it can write to. | keylatch setup docker --agent &lt;container&gt; |
 | container_folder | This dev container belongs to another folder than this one. | keylatch setup devcontainer |
-| container_host_folder | A folder of your computer is mounted where Keylatch would put the pass, so the pass would end up on your computer's disk. | keylatch setup docker --agent &lt;container&gt; |
-| container_link | A file Keylatch must write in the container is a link that leads elsewhere, so Keylatch did not write it. | keylatch setup docker --agent &lt;container&gt; |
+| container_host_folder | A folder of your computer is mounted where Keylatch would put the pass. Use a Docker volume there, or stop mounting that folder, then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_link | A file Keylatch must write in the container is a link that leads elsewhere. Replace the link with a plain file or folder inside the user's home (the shell profile, or ~/.config/keylatch), then run this again. | keylatch setup docker --agent &lt;container&gt; |
 | container_no_curl | The container has no curl, so Keylatch could not send the test request from inside. Install curl in it, then run this again. | keylatch setup docker --agent &lt;container&gt; |
 | container_none | That container is not running. Start it, then run this again. | keylatch setup docker --agent &lt;container&gt; |
 | container_user | Keylatch could not tell which user works in the container. | keylatch setup docker --agent &lt;container&gt; |
-| container_weak | Docker's safety checks are turned off for this container. | keylatch setup docker --agent &lt;container&gt; |
+| container_weak | Docker's safety checks are turned off for this container. Run this again and type yes, or start the container without the option that turns them off. | keylatch setup docker --agent &lt;container&gt; |
 | devcontainer_none | No running dev container was found for this folder. Start it from your editor, then run this in the project folder. | keylatch setup devcontainer |
 | devcontainer_several | More than one dev container is running for this folder. Choose one. | keylatch setup devcontainer |
 | docker_binary | Keylatch will not run the docker program it found, because it is a relative path or sits in a folder anyone can write to. | keylatch setup docker |

@@ -13,6 +13,8 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -223,9 +225,9 @@ func (a *Attach) lookup(ctx context.Context) error {
 	if err != nil {
 		return onboarding.ErrDockerStopped.With(err)
 	}
-	here := []string{filepath.Clean(a.Folder)}
+	here := []string{key(filepath.Clean(a.Folder))}
 	if real, err := filepath.EvalSymlinks(a.Folder); err == nil {
-		here = append(here, real)
+		here = append(here, key(real))
 	}
 	best := -1
 	a.cands = nil
@@ -237,10 +239,10 @@ func (a *Attach) lookup(ctx context.Context) error {
 		folder := filepath.Clean(f[2])
 		depth, exact := -1, false
 		for _, h := range here {
-			if within(h, folder) && len(folder) > depth {
+			if within(h, key(folder)) && len(folder) > depth {
 				depth = len(folder)
 			}
-			exact = exact || h == folder
+			exact = exact || h == key(folder)
 		}
 		if depth < 0 || depth < best {
 			continue
@@ -251,6 +253,18 @@ func (a *Attach) lookup(ctx context.Context) error {
 		a.cands = append(a.cands, candidate{id: f[0], name: strings.TrimPrefix(strings.Split(f[1], ",")[0], "/"), folder: folder, exact: exact})
 	}
 	return nil
+}
+
+// foldPaths is set where file names do not tell capitals apart, so a label
+// that says c:\\work and a folder that is C:\\work are the same folder.
+var foldPaths = runtime.GOOS == "windows"
+
+// key is a folder as it is compared with another.
+func key(p string) string {
+	if foldPaths {
+		return strings.ToLower(p)
+	}
+	return p
 }
 
 // within reports whether p is dir or lies under it.
@@ -278,8 +292,8 @@ func (a *Attach) inspect(ctx context.Context) error {
 	if !in.State.Running {
 		return a.fail(onboarding.ErrContainerNone, nil)
 	}
-	if a.controlsDocker(&in) {
-		return a.fail(onboarding.ErrContainerControlsDocker, nil)
+	if why := a.controlsDocker(&in); why != "" {
+		return a.failWith(onboarding.ErrContainerControlsDocker, why)
 	}
 	a.ref, a.info = in.ID, &in
 	return nil
@@ -287,40 +301,70 @@ func (a *Attach) inspect(ctx context.Context) error {
 
 // controlsDocker reports a container that can start, read or change other
 // containers or the computer, so Keylatch cannot keep its keys from it.
-func (a *Attach) controlsDocker(in *inspected) bool {
+func (a *Attach) controlsDocker(in *inspected) string {
 	h := &in.HostConfig
-	if h.Privileged || len(h.Devices) > 0 || len(h.DeviceCgroupRules) > 0 || weakRuntime[strings.ToLower(h.Runtime)] {
-		return true
+	switch {
+	case h.Privileged:
+		return "Start it without --privileged."
+	case len(h.Devices) > 0:
+		return "Start it without --device."
+	case len(h.DeviceCgroupRules) > 0:
+		return "Start it without --device-cgroup-rule."
+	case weakRuntime[strings.ToLower(h.Runtime)]:
+		return "Start it without --runtime " + shown(h.Runtime) + "."
 	}
-	for _, mode := range []string{h.PidMode, h.NetworkMode, h.IpcMode} {
-		if mode == "host" || strings.HasPrefix(mode, "container:") {
-			return true
+	for _, m := range []struct{ flag, mode string }{{"--pid", h.PidMode}, {"--network", h.NetworkMode}, {"--ipc", h.IpcMode}} {
+		if m.mode == "host" || strings.HasPrefix(m.mode, "container:") {
+			return "Start it without " + m.flag + "=" + shown(m.mode) + "."
 		}
 	}
-	if h.UsernsMode == "host" || h.UTSMode == "host" || h.CgroupnsMode == "host" {
-		return true
+	for _, m := range []struct{ flag, mode string }{{"--userns", h.UsernsMode}, {"--uts", h.UTSMode}, {"--cgroupns", h.CgroupnsMode}} {
+		if m.mode == "host" {
+			return "Start it without " + m.flag + "=host."
+		}
 	}
 	for _, c := range h.CapAdd {
 		if riskyCaps[strings.TrimPrefix(strings.ToUpper(c), "CAP_")] {
-			return true
+			return "Start it without --cap-add " + shown(c) + "."
 		}
 	}
 	for _, e := range in.Config.Env {
 		if strings.HasPrefix(e, "DOCKER_HOST=") {
-			return true
+			return "Remove the DOCKER_HOST setting from it."
 		}
 	}
 	l := in.Config.Labels
 	if l["com.docker.compose.project"] == a.Stack.Project && l["com.docker.compose.service"] == service {
-		return true
+		return "This is Keylatch's own gateway. Name the container of your agent instead."
 	}
 	for _, m := range in.Mounts {
 		// A named volume's source is a folder Docker made under its own; only a bind names a path of the person's.
-		if m.Name == a.Stack.volume("secrets") || (m.Type != "volume" && (reachesDocker(m.Source) || a.reachesState(m.Source))) || reachesDocker(m.Destination) {
-			return true
+		switch {
+		case m.Name == a.Stack.volume("secrets"):
+			return "Stop mounting the Docker volume " + shown(m.Name) + "."
+		case m.Type != "volume" && (reachesDocker(m.Source) || a.reachesState(m.Source)):
+			return "Stop mounting " + shown(m.Source) + " into it."
+		case reachesDocker(m.Destination):
+			return "Stop mounting anything at " + shown(m.Destination) + " in it."
 		}
 	}
-	return false
+	return ""
+}
+
+// shown quotes a value that came from docker for the screen, and keeps it short.
+func shown(v string) string {
+	if len(v) > 100 {
+		v = v[:100] + "..."
+	}
+	return strconv.Quote(v)
+}
+
+// failWith is fail with one more sentence that says what to change.
+func (a *Attach) failWith(e *onboarding.NextStepError, change string) error {
+	c := *e
+	c.Next = a.Next
+	c.Message += " " + change
+	return &c
 }
 
 // weakRuntime lists container runtimes that give the container more of the
@@ -375,21 +419,30 @@ func (a *Attach) reachesState(src string) bool {
 // weakened names the protections Docker applies to a container that are
 // switched off for this one.
 func (a *Attach) weakened() []string {
-	var off []string
+	names, _ := a.weakOpts()
+	return names
+}
+
+// weakOpts returns what is off, in words, and the --security-opt values that turn it off.
+func (a *Attach) weakOpts() (names, opts []string) {
 	for _, o := range a.info.HostConfig.SecurityOpt {
 		k, v, _ := strings.Cut(strings.ToLower(strings.Replace(o, ":", "=", 1)), "=")
+		name := ""
 		switch {
 		case k == "seccomp" && v == "unconfined":
-			off = append(off, "seccomp")
+			name = "seccomp"
 		case k == "apparmor" && v == "unconfined":
-			off = append(off, "AppArmor")
+			name = "AppArmor"
 		case k == "systempaths" && v == "unconfined":
-			off = append(off, "the hiding of system files")
+			name = "the hiding of system files"
 		case k == "label" && v == "disable":
-			off = append(off, "SELinux")
+			name = "SELinux"
+		}
+		if name != "" {
+			names, opts = append(names, name), append(opts, shown(o))
 		}
 	}
-	return off
+	return names, opts
 }
 
 // reachesDocker reports a path that is the Docker or Podman socket, a folder
@@ -573,7 +626,7 @@ func (a *Attach) hostFolders(ctx context.Context) error {
 		}
 		dest := path.Clean("/" + m.Destination)
 		if within(dir, dest) || within(dest, dir) || within(profile, dest) || within(dest, profile) {
-			return a.fail(onboarding.ErrContainerHostFolder, nil)
+			return a.failWith(onboarding.ErrContainerHostFolder, "Stop mounting "+shown(m.Source)+" at "+shown(m.Destination)+".")
 		}
 	}
 	return nil
@@ -646,8 +699,8 @@ func (a *Attach) ConfirmFolder(ctx context.Context, ask onboarding.Asker) error 
 // Protected fails while Docker's own protection is off for the container and
 // the person has not said yes.
 func (a *Attach) Protected(context.Context) error {
-	if len(a.weakened()) > 0 && !a.accepted {
-		return a.fail(onboarding.ErrContainerWeak, nil)
+	if names, opts := a.weakOpts(); len(names) > 0 && !a.accepted {
+		return a.failWith(onboarding.ErrContainerWeak, "It was started with --security-opt "+strings.Join(opts, " and --security-opt ")+".")
 	}
 	return nil
 }
@@ -659,7 +712,8 @@ func (a *Attach) ConfirmWeak(ctx context.Context, ask onboarding.Asker) error {
 		return err
 	}
 	if !yes(got) {
-		return a.fail(onboarding.ErrContainerDeclined, nil)
+		_, opts := a.weakOpts()
+		return a.failWith(onboarding.ErrContainerDeclined, "To connect it without a question, start it without --security-opt "+strings.Join(opts, " and --security-opt ")+".")
 	}
 	a.accepted = true
 	return nil

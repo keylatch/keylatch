@@ -209,7 +209,7 @@ func TestContainersThatControlDockerAreRefused(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 			var n *onboarding.NextStepError
-			if !errors.As(err, &n) || n.Message != "This container controls Docker, so Keylatch cannot protect your keys from it." {
+			if !errors.As(err, &n) || !strings.HasPrefix(n.Message, "This container controls Docker, so Keylatch cannot protect your keys from it. ") {
 				t.Fatalf("message = %v", err)
 			}
 			for _, c := range w.calls {
@@ -915,5 +915,65 @@ func TestOutputIsCapped(t *testing.T) {
 	}
 	if _, err := c.Write([]byte{1}); !errors.Is(err, errTooMuch) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestARefusalSaysWhatToChange(t *testing.T) {
+	for want, b := range map[string]box{
+		"Start it without --privileged.":                          newBox(boxID, "c").host("Privileged", true),
+		`Start it without --pid="host".`:                          newBox(boxID, "c").host("PidMode", "host"),
+		`Start it without --network="host".`:                      newBox(boxID, "c").host("NetworkMode", "host"),
+		`Start it without --cap-add "SYS_ADMIN".`:                 newBox(boxID, "c").host("CapAdd", []string{"SYS_ADMIN"}),
+		`Stop mounting "/var/run/docker.sock" into it.`:           newBox(boxID, "c").mount("", "/var/run/docker.sock", "/x"),
+		"Remove the DOCKER_HOST setting from it.":                 newBox(boxID, "c").config("Env", []string{"DOCKER_HOST=tcp://x"}),
+		`Start it without --runtime "nvidia".`:                    newBox(boxID, "c").host("Runtime", "nvidia"),
+		`Stop mounting anything at "/var/run/docker.sock" in it.`: newBox(boxID, "c").mount("v", "", "/var/run/docker.sock"),
+	} {
+		_, _, err := findAgent(t, b)
+		var n *onboarding.NextStepError
+		if !errors.As(err, &n) || !strings.HasSuffix(n.Message, want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+	_, a, _ := findAgent(t, newBox(boxID, "c").host("SecurityOpt", []string{"seccomp=unconfined"}))
+	var n *onboarding.NextStepError
+	if err := a.Protected(context.Background()); !errors.As(err, &n) || !strings.Contains(n.Message, `--security-opt "seccomp=unconfined"`) {
+		t.Errorf("weak: %v", err)
+	}
+	if err := a.ConfirmWeak(context.Background(), &pickAsker{answer: "no"}); !errors.As(err, &n) || !strings.Contains(n.Message, "start it without --security-opt") {
+		t.Errorf("declined: %v", err)
+	}
+	w, a, _ := findAgent(t, newBox(boxID, "c").mount("", "/srv/h", "/home/vscode"))
+	_ = w
+	if err := a.Connect(context.Background()); !errors.As(err, &n) || !strings.Contains(n.Message, `Stop mounting "/srv/h" at "/home/vscode".`) {
+		t.Errorf("host folder: %v", err)
+	}
+}
+
+func TestOnWindowsADriveLetterDoesNotNeedTheSameCase(t *testing.T) {
+	old := foldPaths
+	foldPaths = true
+	t.Cleanup(func() { foldPaths = old })
+	w, a := newAttachWorld(t, newBox(boxID, "x"))
+	a.Folder = "C:/Work/My-App/src"
+	w.list(boxID + "\tx\tc:/work/my-app")
+	if err := a.Find(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	w, a = newAttachWorld(t, newBox(boxID, "x"))
+	a.Folder = "C:/Work/My-App"
+	w.list(boxID + "\tx\tc:/work/my-app")
+	if err := a.Find(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.FolderChecked(context.Background()); err != nil {
+		t.Fatalf("the same folder asked a question: %v", err)
+	}
+	foldPaths = false
+	w, a = newAttachWorld(t, newBox(boxID, "x"))
+	a.Folder = "/Work/App"
+	w.list(boxID + "\tx\t/work/app")
+	if err := a.Find(context.Background()); !errors.Is(err, onboarding.ErrDevContainerNone) {
+		t.Fatalf("case must matter elsewhere: %v", err)
 	}
 }

@@ -374,7 +374,7 @@
     },
     {
       "code": "container_declined",
-      "message": "You chose not to connect this container.",
+      "message": "You chose not to connect this container. Run this again and type yes to connect it.",
       "next": "keylatch setup docker --agent <container>"
     },
     {
@@ -389,12 +389,12 @@
     },
     {
       "code": "container_host_folder",
-      "message": "A folder of your computer is mounted where Keylatch would put the pass, so the pass would end up on your computer's disk.",
+      "message": "A folder of your computer is mounted where Keylatch would put the pass. Use a Docker volume there, or stop mounting that folder, then run this again.",
       "next": "keylatch setup docker --agent <container>"
     },
     {
       "code": "container_link",
-      "message": "A file Keylatch must write in the container is a link that leads elsewhere, so Keylatch did not write it.",
+      "message": "A file Keylatch must write in the container is a link that leads elsewhere. Replace the link with a plain file or folder inside the user's home (the shell profile, or ~/.config/keylatch), then run this again.",
       "next": "keylatch setup docker --agent <container>"
     },
     {
@@ -414,7 +414,7 @@
     },
     {
       "code": "container_weak",
-      "message": "Docker's safety checks are turned off for this container.",
+      "message": "Docker's safety checks are turned off for this container. Run this again and type yes, or start the container without the option that turns them off.",
       "next": "keylatch setup docker --agent <container>"
     },
     {
