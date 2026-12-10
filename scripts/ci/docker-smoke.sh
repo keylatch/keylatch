@@ -219,19 +219,18 @@ call() { # call <ip> <args...>: one request from a container on the agents netwo
 }
 
 log "calling the stub through the gateway from a second container"
-# The gateway's substitution guard accepts only a loopback Host header or the
-# upstream host, so a caller on a container network names the upstream host.
-# See docs/guides/docker.md, "Try it".
+# The caller names the gateway by its address, as an SDK with only a base
+# address does; the gateway accepts its own listen address as the Host header.
 # The route is the one an OpenAI SDK reaches with its base URL set to
 # http://172.30.0.2:7878/sdk/openrouter/api/v1: GET /models.
-resp="$(call 172.30.0.20 -H "Authorization: Bearer $TOKEN" -H "Host: openrouter.ai" \
+resp="$(call 172.30.0.20 -H "Authorization: Bearer $TOKEN" \
   http://172.30.0.2:7878/sdk/openrouter/api/v1/models)"
 grep -q '^HTTP 200$' <<<"$resp" || fail "gateway call did not return 200: $(tail -n 3 <<<"$resp")"
 grep -q 'received-the-expected-key' <<<"$resp" || fail "the stub did not receive the canary key"
 log "  stub received the canary key: yes"
 
 log "calling without a token is refused"
-resp_noauth="$(call 172.30.0.21 -H "Host: openrouter.ai" \
+resp_noauth="$(call 172.30.0.21 \
   http://172.30.0.2:7878/sdk/openrouter/api/v1/models)"
 grep -q '^HTTP 401$' <<<"$resp_noauth" || fail "a call without a token was not refused: $(tail -n 1 <<<"$resp_noauth")"
 
@@ -264,7 +263,7 @@ done
   fail "with the gateway's own address left out of the allowlist the container did not report healthy (last status: ${health:-none})"
 log "calling the gateway from its own address is refused except for /health"
 resp_self="$(docker run --rm --network "container:$(dc ps -q keylatch)" "$CLIENT_IMAGE" -sS -o /dev/stdout -w '\nHTTP %{http_code}\n' \
-  -H "Authorization: Bearer $TOKEN" -H "Host: openrouter.ai" \
+  -H "Authorization: Bearer $TOKEN" \
   http://172.30.0.2:7878/sdk/openrouter/api/v1/models)"
 grep -q '^HTTP 403$' <<<"$resp_self" || fail "a request from the gateway's own address outside the allowlist was not refused: $(tail -n 1 <<<"$resp_self")"
 

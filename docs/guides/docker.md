@@ -9,6 +9,53 @@ Your secrets stay in the vault you already use, such as 1Password or Bitwarden. 
 
 The system broker does not apply inside the container. The image runs the gateway and nothing else, the vault login comes from a secret file you mount, and the keylatch command line inside the container sets it up and issues tokens. What the gateway can do is described once, in the [docs home](../index.md).
 
+## The short way
+
+On a computer with Docker, run one command in a terminal:
+
+```bash
+keylatch setup docker
+```
+
+It asks where you keep your keys (1Password or Bitwarden), takes your vault login and your OpenRouter key at hidden prompts, starts the gateway and asks you to type `yes` to give agents a token. It prints `Finished` only after a real chat request, which needs your OpenRouter key, has gone through the gateway; if that request fails it says `Saved, not tested yet.` and what to do next. Run it again at any time: it skips what is done and asks nothing when everything works.
+
+- Before it asks for anything secret it shows the image, the path of the `docker` program it found (it refuses a relative path or a folder anyone can write to) and, when Docker is not the default local one, the Docker it will use. It refuses a Docker on another computer (`tcp://` or `ssh://`), because the vault login would travel there, and it stops if it cannot tell which Docker it is talking to. A local socket in a standard place (the system Docker or Podman socket, or one in your own runtime directory) is used without a question; any other socket must belong to you or to root and you must type `yes` to use it. It also refuses to run when a compose override file sits in its folder, `~/.config/keylatch/docker`, which holds the recipe and no secret.
+- The image is named by its release tag. A tag is not pinned and can change; the screen says so. A release built with its image digest pins the image by that digest instead.
+- The vault login goes into a Docker volume that is mounted read-only in the gateway container and in no other container of the setup. It is never in a command line, an environment variable or a file on your computer. Anyone who can use the Docker socket can still read every Docker volume.
+- It picks a free address range for the gateway's network, so it does not clash with your other Docker networks, and it runs only once at a time.
+- The agent token lives in a separate volume, `keylatch-gateway-tokens`, as the file `t/agent`. It keeps working while it is used, for up to 30 days, and ends after an hour without use; run the command again to renew it. An agent container on the network `keylatch-gateway_agents` calls the gateway at the address the command prints, and the token must reach the agent as a file or on standard input, as in step 4.
+- Run it yourself, in a terminal. It declines to start when it detects an AI agent session, from the environment and the process ancestry. That is a safeguard against a mistake, not a barrier: an agent that can run Docker commands can read every volume, start containers and type `yes` into the container's prompt itself, so it is as powerful as an administrator. The `yes` you type is your decision, not a lock an agent with Docker access cannot pick. Do not give an agent access to the Docker socket.
+- With 1Password the service account must be able to read a vault named `Keylatch`. The `op` image that adds the 1Password command line is pulled by its tag, not pinned.
+
+To remove it again, run the command it prints at the end: it takes down the container and removes the Docker volumes it made. Disconnect the containers you connected with `docker network disconnect` first, since a network with a container on it cannot be removed, and delete the marked block from their shell profiles.
+
+### Connect a container that already runs
+
+Start the container as usual, then run one command on your own computer:
+
+```bash
+keylatch setup docker --agent my-agent   # a container, by name
+keylatch setup devcontainer              # the dev container of the folder you are in
+```
+
+`setup devcontainer` finds the running dev container by the `devcontainer.local_folder` label that dev container tools put on it, and asks which one only when several belong to the folder. It shows the container's name, image and short id, and asks you to type `yes` when the label names a folder above the one you are in. Both commands then:
+
+- join the container to the Keylatch network;
+- make a pass for this container alone, named `docker-<name>-<hash>` after the container (or, for a dev container, its folder), so that `keylatch gateway token revoke <that name>` stops this container and no other. The name stays the same after a rebuild;
+- put the pass in `~/.config/keylatch/token` of the container's user, readable by that user alone, sent over standard input, never in a command line;
+- add one block between `# >>> keylatch >>>` and `# <<< keylatch <<<` to that user's shell profile (`.bashrc`, `.zshrc` or `.profile`, by the user's login shell). It sets `OPENROUTER_BASE_URL` and `OPENROUTER_API_KEY` from the file. Delete those lines to remove it;
+- send a test request from inside the container, which needs `curl` there, and then check from a container of Keylatch's own that the gateway accepts the pass. It prints `Finished` only if both worked. What the container prints is only what it says; the second check is what Keylatch sees for itself.
+
+They change nothing in your project, so teammates without Keylatch are not affected. After you rebuild a dev container, run the command again: while its pass is still valid it asks nothing.
+
+Every program in that container's shells can read the pass: it is in the environment variable `OPENROUTER_API_KEY` so that ordinary SDKs work without changes. Connect only containers whose programs you are willing to give OpenRouter access. Containers on the Keylatch network can also reach one another and each other's ports, and a program in one can interfere with the traffic of another; do not put containers you do not trust on the network together.
+
+The pass keeps working while the container uses it, for up to 30 days, and ends after an hour unused. When it has ended, requests from the container are refused until you run the command again, which asks you to type `yes` for a new pass. Running the command again while the pass is still valid renews it. A new terminal in the container picks up a new pass.
+
+A container is refused, with `This container controls Docker, so Keylatch cannot protect your keys from it.`, when it is privileged, shares the computer's process, network, IPC, user, UTS or cgroup space, or the space of another container, has the Docker or Podman socket or a folder that holds it, can reach a Docker host over the network, has a device or device rules, has a capability such as `SYS_ADMIN` or `NET_ADMIN`, mounts a folder of Keylatch's own state or a folder above or below one (your home folder, `/home`, `/etc`, `/proc` and the like), or mounts Keylatch's login volume. Where the pass would be written, it is also refused when a folder of your computer is mounted there, or when the file or its folder is a link that leads out of the user's home. If Docker's own safety checks (seccomp, AppArmor, system file hiding or SELinux labels) are turned off for the container, as some dev container templates do, it tells you in one sentence and asks for a `yes` before it gives the container a pass. Run these commands yourself in a terminal, not through an AI agent.
+
+The steps below do the same by hand, and apply when you want a different layout.
+
 The steps are the same on both paths:
 
 1. Choose a vault and log in from a secret file.
@@ -191,10 +238,10 @@ A token lives at most one hour (`--ttl` is 1s to 1h), and an agent that is not u
 
 ## 5. Try it
 
-From a container on the same network, call the gateway with the token. The gateway accepts a request only when its `Host` header is a loopback address or the provider's own host, and a caller on a container network reaches the gateway by its address, so name the provider host:
+From a container on the same network, call the gateway with the token. The gateway accepts the `Host` header of its own address and port, which is what an SDK sends when its base URL is that address:
 
 ```bash
-read -rs -p 'Gateway token: ' t && printf 'header = "Authorization: Bearer %s"\nheader = "Host: openrouter.ai"\n' "$t" |
+read -rs -p 'Gateway token: ' t && printf 'header = "Authorization: Bearer %s"\n' "$t" |
   docker run --rm -i --network keylatch-agents curlimages/curl:8.11.1 -sS --config - \
     http://172.30.0.2:7878/sdk/openrouter/api/v1/models; unset t
 ```
@@ -246,7 +293,7 @@ Every problem below names the next command to run.
 | A connection you added is not served | The gateway reads its connections at start | `docker compose restart keylatch` |
 | `401` from the gateway | No token, or it expired or was revoked | `docker compose exec keylatch /keylatch gateway token list`, then issue a new one (step 4) |
 | `403` from the gateway | The caller is outside `172.30.0.0/24` | `docker network inspect keylatch_agents`, and attach the caller to that network |
-| `400 substitution_blocked` | The `Host` header is not the provider's host | Add `-H "Host: openrouter.ai"` to the request (step 5) |
+| `400 substitution_blocked` | The `Host` header is not the gateway's own `ip:port` (a name, another address or another port) | Call the gateway by `http://172.30.0.2:7878` |
 | A call is refused for a missing capability | The token was not issued for that call | `docker compose exec -it keylatch /keylatch gateway token create my-agent --allow <capability>` |
 | The log refuses the listen address | It is a wildcard or a host name | Set `KEYLATCH_GATEWAY_LISTEN` to the container's own `ip:port`, then `docker compose up -d --wait` |
 | The state volume cannot be opened | The age identity changed | Restore the original `secrets/keylatch_age_identity`, then `docker compose up -d --wait` |

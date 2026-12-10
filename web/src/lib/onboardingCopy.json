@@ -293,6 +293,11 @@
       "next": "keylatch setup agent <name>"
     },
     {
+      "code": "attach_gateway",
+      "message": "Keylatch is not running in Docker yet. Set it up first.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "broker_adopt_failed",
       "message": "Your secrets could not be moved into the broker store.",
       "next": "keylatch broker adopt"
@@ -321,6 +326,11 @@
       "code": "cancelled",
       "message": "Setup was stopped before it finished.",
       "next": "keylatch setup"
+    },
+    {
+      "code": "cannot_check",
+      "message": "Keylatch could not check what is already set up, so it changed nothing. Run docker info: if it shows an error, fix that first. Then run keylatch setup docker again.",
+      "next": "keylatch setup docker"
     },
     {
       "code": "check_failed",
@@ -353,14 +363,164 @@
       "next": "keylatch connection add"
     },
     {
+      "code": "container_connect",
+      "message": "Keylatch could not connect the container to its network.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_controls_docker",
+      "message": "This container controls Docker, so Keylatch cannot protect your keys from it.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_declined",
+      "message": "You chose not to connect this container. Run this again and type yes to connect it.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_deliver",
+      "message": "Keylatch could not put the pass in the container. Its user needs a home folder it can write to.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_folder",
+      "message": "This dev container belongs to another folder than this one.",
+      "next": "keylatch setup devcontainer"
+    },
+    {
+      "code": "container_host_folder",
+      "message": "A folder of your computer is mounted where Keylatch would put the pass. Use a Docker volume there, or stop mounting that folder, then run this again.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_link",
+      "message": "A file Keylatch must write in the container is a link that leads elsewhere. Replace the link with a plain file or folder inside the user's home (the shell profile, or ~/.config/keylatch), then run this again.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_no_curl",
+      "message": "The container has no curl, so Keylatch could not send the test request from inside. Install curl in it, then run this again.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_none",
+      "message": "That container is not running. Start it, then run this again.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_user",
+      "message": "Keylatch could not tell which user works in the container.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_weak",
+      "message": "Docker's safety checks are turned off for this container. Run this again and type yes, or start the container without the option that turns them off.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "devcontainer_none",
+      "message": "No running dev container was found for this folder. Start it from your editor, then run this in the project folder.",
+      "next": "keylatch setup devcontainer"
+    },
+    {
+      "code": "devcontainer_several",
+      "message": "More than one dev container is running for this folder. Choose one.",
+      "next": "keylatch setup devcontainer"
+    },
+    {
+      "code": "docker_binary",
+      "message": "Keylatch will not run the docker program it found, because it is a relative path or sits in a folder anyone can write to.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_busy",
+      "message": "Another Docker setup is already running. Wait for it to end.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_folder",
+      "message": "Keylatch's Docker folder is not a plain folder. Remove it, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_image",
+      "message": "Keylatch could not be downloaded. Check your internet connection.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_key_rejected",
+      "message": "The service did not accept the key, or could not be reached. Run this again and check the key.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_missing",
+      "message": "Docker is not installed. Install Docker, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_network",
+      "message": "Docker has no free address range left for Keylatch. Remove a Docker network you no longer use.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_no_token",
+      "message": "No pass for your agents was created. It is made only when you type yes.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_old",
+      "message": "Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_override",
+      "message": "A compose override file is in Keylatch's Docker folder, and Keylatch does not run with one. Remove it, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_remote",
+      "message": "Docker here is on another computer. Keylatch only sets up Docker on this computer.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_socket",
+      "message": "Docker is reached through a socket Keylatch does not know. Check that it is yours and confirm it, or run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_socket_owner",
+      "message": "The Docker socket belongs to another user, so Keylatch will not use it.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_start",
+      "message": "Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_stopped",
+      "message": "Docker is not running, or you may not use it. Start Docker, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "docker_token_missing",
       "message": "No gateway token was issued for the agents in other containers.",
       "next": "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>"
     },
     {
+      "code": "docker_try_failed",
+      "message": "The test request did not work.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "docker_unhealthy",
       "message": "The gateway in the container is not healthy.",
       "next": "docker compose logs keylatch"
+    },
+    {
+      "code": "docker_vault_login",
+      "message": "Your vault did not accept the login. Run this again and check what you paste.",
+      "next": "keylatch setup docker"
     },
     {
       "code": "gateway_not_running",
@@ -506,6 +666,11 @@
       "code": "setup_flag",
       "message": "A setup option is not valid here.",
       "next": "keylatch setup"
+    },
+    {
+      "code": "terminal_required",
+      "message": "This command asks you questions, so run it yourself in a terminal.",
+      "next": "keylatch setup docker"
     },
     {
       "code": "try_busy",

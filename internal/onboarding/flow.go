@@ -35,6 +35,10 @@ const PathVM Path = "vm"
 // an install path and is not in Paths.
 const PathSBX Path = "sbx"
 
+// PathDevContainer is a container that already runs, joined to the Docker
+// gateway. It has no steps of its own, so it is not one of Paths.
+const PathDevContainer Path = "devcontainer"
+
 // Paths returns the install paths.
 func Paths() []Path { return []Path{PathCLI, PathDocker, PathDesktop} }
 

@@ -1816,6 +1816,9 @@ keylatch setup broker
 keylatch setup github
 keylatch setup vm me@devbox
 keylatch setup ci --provider github-actions
+keylatch setup docker
+keylatch setup docker --agent my-agent
+keylatch setup devcontainer
 ```
 
 #### `keylatch setup agent`
@@ -2020,6 +2023,48 @@ Examples:
 
 ```
 keylatch setup sbx my-sandbox
+#### `keylatch setup devcontainer`
+
+Let the dev container of this folder use Keylatch.
+
+keylatch setup devcontainer
+
+Connect the running dev container of the folder you are in to the Keylatch
+gateway in Docker (set up with 'keylatch setup docker'). It joins the
+container to Keylatch's network, puts a pass in a file only the container's
+user can read, adds one marked block to that user's shell profile, and sends
+a test request from inside the container. It changes nothing in your project,
+so teammates without Keylatch are not affected.
+
+Start the dev container as usual first. After you rebuild it, run this again.
+Each container gets a pass of its own. The pass keeps working while it is used, for up to 30 days. It ends after an hour unused; running the command again renews it.
+Once it has ended, requests from the container are refused until you run this
+command again. A container that can control Docker is refused.
+
+
+
+#### `keylatch setup docker`
+
+Run Keylatch in Docker and check that it works.
+
+keylatch setup docker [flags]
+
+Run the gateway in Docker. It asks where you keep your keys, takes your vault
+login and your OpenRouter key at hidden prompts, starts the gateway, and sends
+one real request through it. The vault login goes into a Docker volume that
+only the gateway container can read; nothing secret goes in a command line or
+a file on this computer. Run it again at any time: it skips what is done.
+
+With --agent, connect a container that is already running instead: it joins
+Keylatch's network, gets a pass of its own in a file only its user can read and
+one marked block in that user's shell profile, and sends a test request from
+inside. A container that can control Docker is refused. The pass keeps working while it is used, for up to 30 days. It ends after an hour unused; running the command again renews it.
+
+| `--agent` |  | connect this running container to Keylatch |
+
+
+keylatch setup docker
+keylatch setup docker --agent my-agent
 ```
 
 #### `keylatch setup vault`

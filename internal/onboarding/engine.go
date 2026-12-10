@@ -35,6 +35,8 @@ type Check struct {
 	ID string
 	// OK is the line shown when the check passes.
 	OK string
+	// Working is the line shown while Fix runs. Empty shows none.
+	Working string
 	// Test returns nil when the check passes, else a *NextStepError.
 	Test func(context.Context) error
 	// Fix repairs the check, asking the person only what it needs. Nil means
@@ -94,21 +96,30 @@ func run(ctx context.Context, p Plan, ui Screen, fix bool) Outcome {
 func step(ctx context.Context, c Check, ui Screen, fix bool) error {
 	err := attempt(ctx, c.Test)
 	if err == nil {
-		ui.Progress(MarkOK, c.OK)
+		progress(ui, MarkOK, c.OK)
 		return nil
 	}
-	if !fix || c.Fix == nil || errors.Is(err, ErrCancelled) {
+	// A check that could not be made is not a check that failed: fixing it
+	// would ask the person for what is already there.
+	if !fix || c.Fix == nil || errors.Is(err, ErrCancelled) || errors.Is(err, ErrCannotCheck) {
 		return err
 	}
-	ui.Progress(MarkWorking, c.OK)
+	progress(ui, MarkWorking, c.Working)
 	if ferr := attempt(ctx, func(ctx context.Context) error { return c.Fix(ctx, ui) }); ferr != nil {
 		return ferr
 	}
 	if err := attempt(ctx, c.Test); err != nil {
 		return err
 	}
-	ui.Progress(MarkOK, c.OK)
+	progress(ui, MarkOK, c.OK)
 	return nil
+}
+
+// progress shows a line unless the check has nothing to say.
+func progress(ui Screen, m Mark, line string) {
+	if line != "" {
+		ui.Progress(m, line)
+	}
 }
 
 // attempt runs f and returns nil or a *NextStepError. A stopped context ends

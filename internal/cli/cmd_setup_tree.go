@@ -16,7 +16,7 @@ import (
 // made of, each of which can be run alone.
 func newSetupTreeCmd() *cobra.Command {
 	cmd := newSetupCmd()
-	cmd.AddCommand(newSetupVaultCmd(), newSetupAgentCmd(), newSetupBrokerCmd(), newSetupGitHubCmd(), newSetupSBXCmd(), newSetupVMCmd(), newSetupCICmd())
+	cmd.AddCommand(newSetupVaultCmd(), newSetupAgentCmd(), newSetupBrokerCmd(), newSetupGitHubCmd(), newSetupSBXCmd(), newSetupVMCmd(), newSetupCICmd(), newSetupDockerCmd(), newSetupDevContainerCmd())
 	run := cmd.RunE
 	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if err := run(c, args); err != nil {
@@ -34,7 +34,10 @@ func newSetupTreeCmd() *cobra.Command {
   keylatch setup broker
   keylatch setup github
   keylatch setup vm me@devbox
-  keylatch setup ci --provider github-actions`
+  keylatch setup ci --provider github-actions
+  keylatch setup docker
+  keylatch setup docker --agent my-agent
+  keylatch setup devcontainer`
 	return cmd
 }
 
