@@ -367,3 +367,30 @@ func (g *githubSetup) prove(ctx context.Context) error {
 	g.screen.connected = fmt.Sprintf("Connected as %s, %d %s", strings.Join(owners, ", "), total, noun)
 	return nil
 }
+
+// reachable lists every repository the stored connection can reach, each
+// tried with a short-lived token that is revoked at once.
+func (g *githubSetup) reachable(ctx context.Context) ([]string, error) {
+	tmpl, err := g.template()
+	if err != nil {
+		return nil, err
+	}
+	owners, err := g.owners(ctx, tmpl.Category)
+	if err != nil {
+		return nil, onboarding.ErrConnectRetry.With(err)
+	}
+	var repos []string
+	for _, owner := range owners {
+		s, err := mintsession.LoadGitHubApp(ctx, g.store, githubNamespace, tmpl.Category, githubConnection, owner+"/", g.apiBase())
+		if err != nil {
+			return nil, onboarding.ErrConnectRetry.With(err)
+		}
+		rep, err := githubapp.Inspect(ctx, s, githubapp.API{Base: g.apiBase(), HTTP: g.cfg.HTTP})
+		if err != nil {
+			return nil, onboarding.ErrConnectRetry.With(err)
+		}
+		repos = append(repos, rep.Good...)
+	}
+	slices.Sort(repos)
+	return slices.Compact(repos), nil
+}

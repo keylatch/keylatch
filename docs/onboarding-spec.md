@@ -166,6 +166,25 @@ A build without the list, such as a development build, does not suggest the desk
 | vault_not_found | Keylatch could not find the vault you chose. Install its command line tool, or pick another vault. | keylatch setup vault |
 | vault_setup_failed | The vault could not be set up. | keylatch setup vault |
 | vault_unknown | That vault is not one of keychain, 1password or bitwarden. | keylatch setup vault |
+| vm_certificate | &#123;name&#125; does not trust the Keylatch certificate. | keylatch setup vm &lt;destination&gt; |
+| vm_choice | That is not one of the numbers shown. | keylatch setup vm &lt;destination&gt; |
+| vm_destination | The destination must look like user@host, for example me@devbox. | keylatch setup vm &lt;destination&gt; |
+| vm_host_checks | Your SSH settings for &#123;name&#125; turn host key checking off. Turn it on to continue. | keylatch setup vm &lt;destination&gt; |
+| vm_install_failed | The settings could not be put on &#123;name&#125;. | keylatch setup vm &lt;destination&gt; |
+| vm_jump_host | &#123;name&#125; is reached through a jump host or a proxy command, which this command does not support. | keylatch setup vm &lt;destination&gt; |
+| vm_key_refused | &#123;name&#125; did not accept the Keylatch key, or its host key could not be read. | keylatch setup vm &lt;destination&gt; |
+| vm_listener_down | Keylatch is not serving &#123;name&#125; yet. Restart the gateway so it picks up the change. | keylatch gateway up |
+| vm_locked | Keylatch is locked on this computer. | keylatch doctor |
+| vm_no_git | Git is not installed on &#123;name&#125;. Install it there, then run this again. | keylatch setup vm &lt;destination&gt; |
+| vm_no_port | &#123;name&#125; has no free port for the connection. | keylatch setup vm &lt;destination&gt; |
+| vm_no_reach | &#123;name&#125; cannot reach Keylatch on this computer. | keylatch setup vm &lt;destination&gt; |
+| vm_not_approved | &#123;name&#125; was not given access, so nothing was changed. | keylatch setup vm &lt;destination&gt; |
+| vm_not_set_up | &#123;name&#125; is not set up. | keylatch setup vm &lt;destination&gt; |
+| vm_repository | &#123;name&#125; cannot use &#123;repository&#125;. | keylatch setup vm &lt;destination&gt; |
+| vm_service_failed | The background connection to &#123;name&#125; could not be started. | keylatch setup vm &lt;destination&gt; |
+| vm_token_rejected | &#123;name&#125; was turned away: its token has expired or was revoked. | keylatch setup vm &lt;destination&gt; |
+| vm_tunnel_down | The connection to &#123;name&#125; is down. | keylatch setup vm &lt;destination&gt; |
+| vm_unreachable | &#123;name&#125; could not be reached over SSH. Check that it is on and that you can sign in to it. | keylatch setup vm &lt;destination&gt; |
 
 ### Text that depends on the release
 

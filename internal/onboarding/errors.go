@@ -114,6 +114,25 @@ var (
 	ErrGitHubFailed        = newError("github_failed", "GitHub did not complete the connection, so nothing was saved.", "keylatch setup github")
 	ErrGitHubNotApproved   = newError("github_not_approved", "The new GitHub App was not saved because it was not approved.", "keylatch setup github")
 	ErrGitHubNoAccess      = newError("github_no_access", "GitHub gave access to no repository.", "keylatch setup github")
+	ErrVMDestination       = newError("vm_destination", "The destination must look like user@host, for example me@devbox.", "keylatch setup vm <destination>")
+	ErrVMLocked            = newError("vm_locked", "Keylatch is locked on this computer.", "keylatch doctor")
+	ErrVMUnreachable       = newError("vm_unreachable", "{name} could not be reached over SSH. Check that it is on and that you can sign in to it.", "keylatch setup vm <destination>")
+	ErrVMJumpHost          = newError("vm_jump_host", "{name} is reached through a jump host or a proxy command, which this command does not support.", "keylatch setup vm <destination>")
+	ErrVMHostChecks        = newError("vm_host_checks", "Your SSH settings for {name} turn host key checking off. Turn it on to continue.", "keylatch setup vm <destination>")
+	ErrVMNoGit             = newError("vm_no_git", "Git is not installed on {name}. Install it there, then run this again.", "keylatch setup vm <destination>")
+	ErrVMKeyRefused        = newError("vm_key_refused", "{name} did not accept the Keylatch key, or its host key could not be read.", "keylatch setup vm <destination>")
+	ErrVMInstallFailed     = newError("vm_install_failed", "The settings could not be put on {name}.", "keylatch setup vm <destination>")
+	ErrVMNoPort            = newError("vm_no_port", "{name} has no free port for the connection.", "keylatch setup vm <destination>")
+	ErrVMChoice            = newError("vm_choice", "That is not one of the numbers shown.", "keylatch setup vm <destination>")
+	ErrVMNotApproved       = newError("vm_not_approved", "{name} was not given access, so nothing was changed.", "keylatch setup vm <destination>")
+	ErrVMNotSetUp          = newError("vm_not_set_up", "{name} is not set up.", "keylatch setup vm <destination>")
+	ErrVMListenerDown      = newError("vm_listener_down", "Keylatch is not serving {name} yet. Restart the gateway so it picks up the change.", "keylatch gateway up")
+	ErrVMTunnelDown        = newError("vm_tunnel_down", "The connection to {name} is down.", "keylatch setup vm <destination>")
+	ErrVMNoReach           = newError("vm_no_reach", "{name} cannot reach Keylatch on this computer.", "keylatch setup vm <destination>")
+	ErrVMTokenRejected     = newError("vm_token_rejected", "{name} was turned away: its token has expired or was revoked.", "keylatch setup vm <destination>")
+	ErrVMCertificate       = newError("vm_certificate", "{name} does not trust the Keylatch certificate.", "keylatch setup vm <destination>")
+	ErrVMRepository        = newError("vm_repository", "{name} cannot use {repository}.", "keylatch setup vm <destination>")
+	ErrVMServiceFailed     = newError("vm_service_failed", "The background connection to {name} could not be started.", "keylatch setup vm <destination>")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -133,6 +152,10 @@ func Catalogue() []*NextStepError {
 		ErrConnectKeyMissing, ErrVaultChangeBlocked, ErrVaultChangeForce,
 		ErrGitHubNotConnected, ErrGitHubTimeout, ErrGitHubNotInstalled, ErrGitHubNoRepos,
 		ErrGitHubFailed, ErrGitHubNotApproved, ErrGitHubNoAccess,
+		ErrVMDestination, ErrVMLocked, ErrVMUnreachable, ErrVMJumpHost, ErrVMHostChecks, ErrVMNoGit,
+		ErrVMKeyRefused, ErrVMInstallFailed, ErrVMNoPort, ErrVMChoice, ErrVMNotApproved, ErrVMNotSetUp,
+		ErrVMListenerDown, ErrVMTunnelDown, ErrVMNoReach, ErrVMTokenRejected, ErrVMCertificate,
+		ErrVMRepository, ErrVMServiceFailed,
 	}
 	out := make([]*NextStepError, len(all))
 	for i, e := range all {

@@ -996,6 +996,28 @@ keylatch doctor --fix
 keylatch doctor --paths
 ```
 
+#### `keylatch doctor vm`
+
+Check that a VM set up with setup vm still works.
+
+```
+keylatch doctor vm <name>
+```
+
+```text
+Run the checks of setup vm for one VM and stop at the first that fails, with one
+thing to run next: Keylatch is running here, GitHub is connected, this computer
+reaches the VM, the connection is up, the VM reaches Keylatch, its token and
+certificate are accepted, and git ls-remote works for each repository. Nothing
+is changed and nothing is asked.
+```
+
+Examples:
+
+```
+keylatch doctor vm devbox
+```
+
 ### `keylatch gateway`
 
 Run the local gateway and manage its tokens.
@@ -1792,6 +1814,7 @@ keylatch setup vault bitwarden
 keylatch setup agent claude-code
 keylatch setup broker
 keylatch setup github
+keylatch setup vm me@devbox
 keylatch setup ci --provider github-actions
 ```
 
@@ -2014,6 +2037,51 @@ keylatch setup vault
 keylatch setup vault bitwarden
 keylatch setup vault vault --ref vault-prod
 keylatch setup vault --to broker --map map.yaml --dry-run
+```
+
+#### `keylatch setup vm`
+
+Let a Linux VM use your GitHub repositories without holding a GitHub token.
+
+```
+keylatch setup vm <destination> [flags]
+```
+
+```text
+Let git and gh on a Linux VM reach GitHub through this computer. The VM never holds
+a GitHub token: it holds a Keylatch token that works only through a connection
+from this computer, and that stops working after an hour without use.
+
+The destination is user@host, or a name from your ssh configuration. The VM needs
+only sh, git and an OpenSSH server (7.8 or newer); no root and no firewall change.
+You sign in once with your own ssh setup; your ssh agent is not forwarded. Keylatch
+then makes a key of its own for this VM, which the VM allows to open one port on
+its loopback and to run one script that reports, and nothing else. A background
+service on this computer (a systemd user unit, or a LaunchAgent on macOS) keeps
+that connection up; keep this computer on while the VM works.
+
+The VM gets its own listener on this computer, limited to the repositories you
+choose, so it cannot use another VM's repositories. The connection stays on
+loopback on both sides. A user of the VM can connect to the VM's side of it, so
+the token is what protects it: keep other people off the VM.
+
+Setup ends only after git ls-remote worked on the VM for each chosen repository.
+Run it again to renew a token that expired, or with --choose to pick other
+repositories. Remove a VM by hand: stop and delete the keylatch-vm-<host>
+service, delete the guest's ~/.config/keylatch and the include.path line in its
+~/.gitconfig, remove the keylatch-vm-<host> key from its ~/.ssh/authorized_keys,
+and revoke the token with keylatch gateway token revoke vm-<host>.
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--choose` |  | choose the repositories again |
+
+Examples:
+
+```
+keylatch setup vm me@devbox
+keylatch setup vm me@devbox --choose
 ```
 
 ### `keylatch ui`

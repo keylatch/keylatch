@@ -27,6 +27,10 @@ const (
 // and is not in Paths.
 const PathGitHub Path = "github"
 
+// PathVM names the plan of giving a Linux VM access to GitHub. It is not an
+// install path and is not in Paths.
+const PathVM Path = "vm"
+
 // Paths returns the install paths.
 func Paths() []Path { return []Path{PathCLI, PathDocker, PathDesktop} }
 

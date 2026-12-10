@@ -150,3 +150,13 @@ func TestGitHubAsksNothingAndNeedsTwoPresses(t *testing.T) {
 		t.Fatalf("github row = %+v", r)
 	}
 }
+
+func TestVMAsksTwoDecisionsAndNoPaste(t *testing.T) {
+	r, ok := loadBudget(t)[PathVM]
+	if !ok {
+		t.Fatal("no budget row for vm")
+	}
+	if r.Decisions != 2 || r.BrowserPresses != 0 || len(r.HiddenPastes) != 0 {
+		t.Fatalf("vm row = %+v", r)
+	}
+}

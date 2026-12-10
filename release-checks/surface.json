@@ -594,6 +594,12 @@
       ]
     },
     {
+      "path": "keylatch doctor vm",
+      "hidden": false,
+      "test": "internal/cli:TestDoctorAgentsReportsEachHarness",
+      "flags": []
+    },
+    {
       "path": "keylatch gateway",
       "hidden": false,
       "test": "internal/cli:TestGatewayStatusJSON",
@@ -1432,6 +1438,17 @@
         {
           "name": "--ttl",
           "test": "internal/cli:TestSetupVault_NonInteractive"
+        }
+      ]
+    },
+    {
+      "path": "keylatch setup vm",
+      "hidden": false,
+      "test": "internal/cli:TestSetupAgents_NonInteractive",
+      "flags": [
+        {
+          "name": "--choose",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
         }
       ]
     },
