@@ -834,6 +834,7 @@ func TestNewExecRefusesAWorldWritableDirectoryAndARelativePath(t *testing.T) {
 	if _, err := NewExec(); !errors.Is(err, onboarding.ErrDockerBinary) {
 		t.Fatalf("a relative path: %v", err)
 	}
+	t.Chdir(t.TempDir()) // Windows looks in the current folder before PATH
 	t.Setenv("PATH", t.TempDir())
 	if _, err := NewExec(); !errors.Is(err, onboarding.ErrDockerMissing) {
 		t.Fatalf("no docker: %v", err)
