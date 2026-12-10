@@ -159,23 +159,67 @@ func CheckGitHubApp(p *config.GitHubAppMintPolicy, caller CallerKind, req Reques
 	return checkScope(p, req)
 }
 
+// limitedCeiling is the most a repository-limited token may ask for: push to
+// branches and open or update pull requests, read metadata.
+var limitedCeiling = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+
+// LimitedPermissions is what a repository-limited token gets when it names no
+// permissions: the limited ceiling cut down to the policy's own ceiling.
+func LimitedPermissions(p *config.GitHubAppMintPolicy) map[string]string {
+	out := map[string]string{}
+	for k, v := range EffectiveCeiling(p) {
+		if lim, ok := limitedCeiling[k]; ok {
+			out[k] = lower(lim, v)
+		}
+	}
+	return out
+}
+
+func lower(a, b string) string {
+	if levelRank[a] <= levelRank[b] {
+		return a
+	}
+	return b
+}
+
+// AcceptsApprovedHuman reports whether a person's token approved for one
+// repository can mint under p: the policy lists "human" among its callers, or
+// lists none and the person approved with the platform's own confirmation.
+func AcceptsApprovedHuman(p *config.GitHubAppMintPolicy, platformApproved bool) bool {
+	if p == nil {
+		return false
+	}
+	if len(p.Callers) > 0 {
+		return slices.Contains(callerKinds(p.Callers), CallerHuman)
+	}
+	return platformApproved
+}
+
 // CheckGitHubAppApproved decides a mint for a token whose signed claim names
 // the repositories a person approved for it.
 //
-// The request must name one of them, whoever asks. A person's token with
-// exactly one approved repository (the caller kind "human") may then mint for
-// that repository although the default caller rule admits only service and
-// host: the person's approval of that one repository is the grant. This
-// relaxes the default only. A policy that lists its callers is followed as
-// written, a token approved for several repositories gets no exception, and
-// an agent never mints. The deny list, the owner and repository allow lists,
-// the permission ceiling and the lifetime limit apply as for any caller, and
-// a nil policy denies.
-func CheckGitHubAppApproved(p *config.GitHubAppMintPolicy, caller CallerKind, req Request, approved []string) error {
+// The request must name one of them, whoever asks, and may ask for no more
+// than push, pull request and metadata access. A person's token (the caller
+// kind "human") with exactly one approved repository may then mint for that
+// repository although the default caller rule admits only service and host,
+// but only when the person approved it with the platform's own confirmation
+// (platformApproved): a terminal answer alone can come from any program that
+// owns a terminal. A policy that lists its callers is followed as written,
+// with or without "human", and a token approved for several repositories gets
+// no exception. An agent never mints. The deny list, the owner and repository
+// allow lists, the permission ceiling and the lifetime limit apply as for any
+// caller, and a nil policy denies.
+func CheckGitHubAppApproved(p *config.GitHubAppMintPolicy, caller CallerKind, req Request, approved []string, platformApproved bool) error {
 	if !containsFold(approved, req.Repository) {
 		return fmt.Errorf("%w: %q is not a repository this token was approved for", ErrDenied, req.Repository)
 	}
-	if caller != CallerHuman || len(approved) != 1 || p == nil || len(p.Callers) > 0 {
+	for k, v := range req.Permissions {
+		lim, ok := limitedCeiling[k]
+		if !ok || levelRank[v] == 0 || levelRank[v] > levelRank[lim] {
+			return fmt.Errorf("%w: permission %s=%s is above what a repository-limited token may ask for", ErrDenied, k, v)
+		}
+	}
+	if caller != CallerHuman || len(approved) != 1 || p == nil || len(p.Callers) > 0 || !platformApproved {
 		return CheckGitHubApp(p, caller, req)
 	}
 	if err := Validate(p); err != nil {

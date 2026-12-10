@@ -192,6 +192,9 @@ func Fetch(ctx context.Context, client *http.Client, endpoint, name string, g Gr
 	if err != nil {
 		return "", fail(KindGateway, "The gateway address is not usable. Run: keylatch gateway status")
 	}
+	if err := checkListener(endpoint); err != nil {
+		return "", err
+	}
 	req.Header.Set("Authorization", "Bearer "+g.Token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
@@ -241,4 +244,21 @@ func errorCode(raw []byte) string {
 	}
 	_ = json.Unmarshal(raw, &e)
 	return e.Error
+}
+
+// checkListener refuses to send the gateway token to a port that another user
+// listens on, which could happen while the gateway is down and someone else
+// takes its port. It can tell only on Linux; elsewhere the token goes to
+// whatever listens on the loopback address.
+func checkListener(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil
+	}
+	for _, uid := range listenerUIDs(u.Hostname(), u.Port()) {
+		if uid != os.Getuid() {
+			return fail(KindGateway, "Another user is listening on the gateway's port, so no token was sent. Run: keylatch gateway status")
+		}
+	}
+	return nil
 }

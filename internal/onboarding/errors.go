@@ -119,6 +119,7 @@ var (
 	ErrSbxUnsupported      = newError("sbx_unsupported", "Connecting a sandbox is not available on Windows yet.", "keylatch doctor")
 	ErrSbxChoiceInvalid    = newError("sbx_choice_invalid", "That is not one of the numbers shown.", "keylatch setup sbx <sandbox>")
 	ErrSbxNotApproved      = newError("sbx_not_approved", "The GitHub pass was not given because it was not approved.", "keylatch setup sbx <sandbox>")
+	ErrSbxCallers          = newError("sbx_callers", "The gateway's mint_policy does not accept a pass approved at a terminal alone: add \"human\" to its callers, then run this again.", "keylatch gateway status")
 	ErrSbxPassMissing      = newError("sbx_pass_missing", "The sandbox has no working GitHub pass.", "keylatch setup sbx <sandbox>")
 	ErrSbxPolicy           = newError("sbx_policy", "The gateway's GitHub policy does not let this repository get a pass.", "keylatch gateway status")
 	ErrSbxRegisterFailed   = newError("sbx_register_failed", "The GitHub pass could not be put in place, so it was removed.", "keylatch setup sbx <sandbox>")
@@ -143,7 +144,7 @@ func Catalogue() []*NextStepError {
 		ErrGitHubNotConnected, ErrGitHubTimeout, ErrGitHubNotInstalled, ErrGitHubNoRepos,
 		ErrGitHubFailed, ErrGitHubNotApproved, ErrGitHubNoAccess,
 		ErrSbxMissing, ErrSbxNotFound, ErrSbxUnsupported, ErrSbxChoiceInvalid, ErrSbxNotApproved,
-		ErrSbxPassMissing, ErrSbxPolicy, ErrSbxRegisterFailed, ErrSbxNotReached,
+		ErrSbxPassMissing, ErrSbxCallers, ErrSbxPolicy, ErrSbxRegisterFailed, ErrSbxNotReached,
 	}
 	out := make([]*NextStepError, len(all))
 	for i, e := range all {

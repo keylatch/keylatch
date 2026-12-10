@@ -148,7 +148,16 @@ type Token struct {
 	// ("owner/name") the token may mint for. The record repeats them so its MAC
 	// covers them; empty means no limit.
 	Repositories []string `json:"repositories,omitempty"`
+	// Approval, from the signed claims, is how the person approved the token
+	// (the presence method, such as "tty" or "tty+polkit"); empty when it was
+	// not recorded. The record repeats it so its MAC covers it.
+	Approval string `json:"approval,omitempty"`
 }
+
+// PlatformApproved reports that the person approved the token with the
+// platform's own confirmation (polkit, Touch ID, Windows Hello) and not only
+// at a terminal, which a program that owns a terminal could also answer.
+func (t *Token) PlatformApproved() bool { return strings.HasPrefix(t.Approval, "tty+") }
 
 // TokenSpec carries parameters for Mint.
 type TokenSpec struct {
@@ -180,6 +189,9 @@ type TokenSpec struct {
 	// The limit is signed and carried unchanged to every successor. A limited
 	// token must carry MintRepositoryCapability and no other capability.
 	Repositories []string
+
+	// Approval records how the person approved the token; see Token.Approval.
+	Approval string
 }
 
 // ListOpts controls which tokens are returned by List.
@@ -203,6 +215,8 @@ type gatewayClaims struct {
 	RenewUntil int64 `json:"renew_until,omitempty"`
 	// Repos limits the repositories the token may mint for.
 	Repos []string `json:"repos,omitempty"`
+	// Approval is how the person approved the token.
+	Approval string `json:"approval,omitempty"`
 
 	legacyApprovalClaims
 }
@@ -329,6 +343,7 @@ func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 		Parent:      spec.Parent,
 		RenewUntil:  renewUntil,
 		Repos:       repos,
+		Approval:    spec.Approval,
 	}
 
 	jwtToken := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -354,6 +369,7 @@ func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 		SavedTo:       spec.SavedTo,
 		RenewUntil:    renewUntilPtr,
 		Repositories:  repos,
+		Approval:      spec.Approval,
 	}
 
 	// FD nonce hash.
@@ -414,7 +430,7 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 	if err != nil {
 		return nil, ErrTokenNotFound
 	}
-	if !recordMACValid(signingKey, rec) || !slices.Equal(rec.Repositories, claims.Repos) {
+	if !recordMACValid(signingKey, rec) || !slices.Equal(rec.Repositories, claims.Repos) || rec.Approval != claims.Approval {
 		return nil, ErrStoreTampered
 	}
 	if rec.Revoked || (rec.RevokeAt != nil && !time.Now().Before(*rec.RevokeAt)) {
@@ -478,6 +494,7 @@ func tokenFromClaims(c *gatewayClaims, rec *Token, storePath string) *Token {
 		CallerKind:   callerkind.Kind(c.CallerKind),
 		FDNonceHash:  rec.FDNonceHash,
 		Repositories: slices.Clone(c.Repos),
+		Approval:     c.Approval,
 	}
 	if c.IssuedAt != nil {
 		t.IssuedAt = c.IssuedAt.UTC()

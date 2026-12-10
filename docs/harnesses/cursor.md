@@ -23,7 +23,7 @@ Each hook runs `keylatch guard hook --harness cursor` with the payload as JSON o
 
 Cursor does not currently enforce a `beforeReadFile` deny for agent reads, so that hook is defence in depth; add the patterns `keylatch setup agent cursor` prints to each project's `.cursorignore`. If `~/.cursor/settings.json` holds a Keylatch guard entry, the install removes it, because Cursor does not read that file for hooks.
 
-The guard denies a path that is, is inside, or contains a protected credential location: `~/.keylatch`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.local/share/atuin`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`, `~/.config/gh/hosts.yml`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/.azure` and `~/.terraform.d/credentials.tfrc.json`. The patterns for `.cursorignore` are:
+The guard denies a path that is, is inside, or contains a protected credential location: `~/.keylatch`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.local/share/atuin`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`, `~/.config/gh/hosts.yml`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/.azure`, `~/.terraform.d/credentials.tfrc.json` and `~/.config/keylatch`. The patterns for `.cursorignore` are:
 
 ```
 .keylatch
@@ -41,6 +41,7 @@ The guard denies a path that is, is inside, or contains a protected credential l
 .pypirc
 .azure
 .terraform.d/credentials.tfrc.json
+.config/keylatch
 .env
 .env.*
 ```

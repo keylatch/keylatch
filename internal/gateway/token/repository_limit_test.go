@@ -165,3 +165,30 @@ func TestLimitedTokenNeverMatchesTheCapabilityOlderReleasesCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalMethodIsSignedAndSealed(t *testing.T) {
+	for method, platform := range map[string]bool{"tty+polkit": true, "tty+touchid": true, "tty": false, "": false} {
+		j, _, store := mintOne(t, TokenSpec{
+			Capabilities: []string{MintRepositoryCapability}, Repositories: []string{"octo/app"},
+			Caller: "human", Approval: method,
+		})
+		got, err := Verify(j, nil, authorityKey(), store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Approval != method || got.PlatformApproved() != platform {
+			t.Errorf("%q: approval %q platform %v", method, got.Approval, got.PlatformApproved())
+		}
+		// Upgrading a terminal approval in the store, even resealed, is refused.
+		recs, _ := readTokens(store)
+		recs[0].Approval = "tty+polkit"
+		sealRecord(authorityKey(), &recs[0])
+		if err := writeTokens(store, recs); err != nil {
+			t.Fatal(err)
+		}
+		_, err = Verify(j, nil, authorityKey(), store)
+		if method != "tty+polkit" && !errors.Is(err, ErrStoreTampered) {
+			t.Errorf("%q: edited approval err = %v", method, err)
+		}
+	}
+}

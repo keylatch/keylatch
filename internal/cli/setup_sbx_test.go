@@ -63,8 +63,7 @@ secret)
     ;;
   esac ;;
 exec)
-  [ -f "$d/no-reach" ] && exit 1
-  [ -s "$d/applied" ] || exit 1
+  if [ -f "$d/no-reach" ] || [ ! -s "$d/applied" ]; then printf 401; else printf 200; fi
   ;;
 esac
 `
@@ -80,6 +79,10 @@ type sbxRig struct {
 	asked  []string
 	policy *config.GitHubAppMintPolicy
 	key    []byte
+	// method is how the person approves; platform is whether a platform
+	// confirmation exists on this computer.
+	method   string
+	platform bool
 }
 
 // newSBXRig wires the real gateway and token store on loopback to a fake
@@ -94,7 +97,7 @@ func newSBXRig(t *testing.T) *sbxRig {
 	f.OnInstalled = func() {
 		f.AddInstall(githubapptest.Install{ID: 7, Login: "octo", Repos: []string{"octo/app", "octo/tools"}})
 	}
-	r := &sbxRig{cfgDir: cfgDir, fake: f, vault: &memVault{m: map[string][]byte{}}, out: &bytes.Buffer{}}
+	r := &sbxRig{cfgDir: cfgDir, fake: f, vault: &memVault{m: map[string][]byte{}}, out: &bytes.Buffer{}, method: "tty+polkit", platform: true}
 	r.policy = &config.GitHubAppMintPolicy{AllowRepos: []string{"octo/app", "octo/tools"}}
 
 	gh := &githubSetup{
@@ -111,12 +114,14 @@ func newSBXRig(t *testing.T) *sbxRig {
 		dir:    sbxhelper.Dir(cfgDir, "my-sandbox"),
 		github: gh,
 		sbx:    runSBX,
-		approve: func(_ context.Context, summary string) error {
+		approve: func(_ context.Context, summary string) (string, error) {
 			r.asked = append(r.asked, summary)
-			return nil
+			return r.method, nil
 		},
-		issue: func(_ context.Context, repo string) (string, string, error) {
-			return issueSBXToken(lookup, "my-sandbox", repo)
+		policy:   func() *config.GitHubAppMintPolicy { return r.policy },
+		platform: func() bool { return r.platform },
+		issue: func(_ context.Context, repo, approval string) (string, string, error) {
+			return issueSBXToken(lookup, "my-sandbox", repo, approval)
 		},
 		revoke: func(_ context.Context, keep string) error { return revokeSBXTokens(lookup, "my-sandbox", keep) },
 	}
@@ -230,6 +235,8 @@ func TestSetupSBXGivesOneRepositoryAndProvesIt(t *testing.T) {
 	assert.Contains(t, r.asked[0], "my-sandbox")
 	assert.Contains(t, r.asked[0], "octo/app only")
 	assert.Contains(t, r.asked[0], "cannot check or record each request")
+	assert.Contains(t, r.asked[0], "read and change code and pull requests in that repository")
+	assert.Contains(t, r.asked[0], "up to 30 days while it is used")
 
 	// The helper was registered as an absolute path, with the refresh.
 	helper := filepath.Join(r.s.dir, sbxhelper.HelperFile)
@@ -247,6 +254,8 @@ func TestSetupSBXGivesOneRepositoryAndProvesIt(t *testing.T) {
 	assert.Equal(t, []string{"octo/app"}, toks[0].Repositories)
 	assert.Equal(t, []string{token.MintRepositoryCapability}, toks[0].Capabilities)
 	assert.Equal(t, "human", string(toks[0].CallerKind))
+	assert.Equal(t, "tty+polkit", toks[0].Approval)
+	assert.Contains(t, r.calls(t), "exec my-sandbox -- curl -sS -o /dev/null -w %{http_code} https://github.com/octo/app.git/info/refs?service=git-receive-pack")
 	assert.NotNil(t, toks[0].RenewUntil)
 	assert.LessOrEqual(t, time.Until(toks[0].ExpiresAt), time.Hour)
 
@@ -341,7 +350,7 @@ func TestSetupSBXFailuresSayOneThingToDo(t *testing.T) {
 		{"gateway not on loopback", func(_ *testing.T, r *sbxRig) { r.s.listen = func() string { return "10.0.2.2:7878" } },
 			"!!  The gateway is not running.\nNext: keylatch gateway up\n"},
 		{"approval declined", func(_ *testing.T, r *sbxRig) {
-			r.s.approve = func(context.Context, string) error { return NewSecurityBlock("no") }
+			r.s.approve = func(context.Context, string) (string, error) { return "", NewSecurityBlock("no") }
 		}, "!!  The GitHub pass was not given because it was not approved.\nNext: keylatch setup sbx my-sandbox\n"},
 		{"a number that is not shown", func(_ *testing.T, r *sbxRig) { r.answer("7\n") },
 			"!!  That is not one of the numbers shown.\nNext: keylatch setup sbx my-sandbox\n"},
@@ -510,4 +519,63 @@ func sbxGatewayListenSet(t *testing.T, addr string) {
 	prev := sbxGatewayListen
 	sbxGatewayListen = func() string { return addr }
 	t.Cleanup(func() { sbxGatewayListen = prev })
+}
+
+const needsHuman = "!!  The gateway's mint_policy does not accept a pass approved at a terminal alone: add \"human\" to its callers, then run this again.\nNext: keylatch gateway status\n"
+
+// Who may mint is checked before the person is asked anything, and again with
+// the way they approved.
+func TestSetupSBXSaysWhatToChangeBeforeAskingForApproval(t *testing.T) {
+	cases := map[string]func(*sbxRig){
+		"no platform confirmation and the default callers": func(r *sbxRig) { r.platform = false },
+		"the defaults spelled out":                         func(r *sbxRig) { r.policy.Callers = []string{"service", "host"} },
+		"callers without human":                            func(r *sbxRig) { r.policy.Callers = []string{"service"} },
+		"no policy":                                        func(r *sbxRig) { r.policy = nil },
+	}
+	for name, arrange := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newSBXRig(t)
+			r.connectGitHub(t)
+			arrange(r)
+			err := r.s.run(context.Background())
+			assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+			assert.Contains(t, r.out.String(), needsHuman)
+			assert.NotContains(t, r.out.String(), "1 of 2", "nothing was asked")
+			assert.Empty(t, r.asked)
+			assert.Empty(t, r.activeTokens(t))
+		})
+	}
+}
+
+func TestSetupSBXRefusesATerminalOnlyApprovalAfterwards(t *testing.T) {
+	r := newSBXRig(t)
+	r.connectGitHub(t)
+	r.method = "tty" // the platform confirmation was unavailable when asked
+	err := r.s.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+	assert.Contains(t, r.out.String(), needsHuman)
+	assert.Len(t, r.asked, 1)
+	assert.Empty(t, r.activeTokens(t), "no token was made")
+}
+
+func TestSetupSBXAcceptsATerminalApprovalWhenThePolicyNamesHumans(t *testing.T) {
+	r := newSBXRig(t)
+	r.connectGitHub(t)
+	r.platform, r.method = false, "tty"
+	r.policy.Callers = []string{"service", "human"}
+	require.NoError(t, r.s.run(context.Background()))
+	assert.Equal(t, "tty", r.activeTokens(t)[0].Approval)
+}
+
+func TestSetupSBXProofNeedsTheCredentialEvenForAPublicRepository(t *testing.T) {
+	r := newSBXRig(t)
+	r.connectGitHub(t)
+	require.NoError(t, r.s.run(context.Background()))
+	// Without the pass in the request GitHub answers 401 for the push advertisement.
+	require.NoError(t, os.Remove(filepath.Join(r.state, "applied")))
+	r.out.Reset()
+	r.answer("")
+	err := r.s.run(context.Background())
+	assert.NotNil(t, err)
+	assert.NotContains(t, r.out.String(), "Finished.")
 }

@@ -433,6 +433,11 @@
       "next": "keylatch doctor"
     },
     {
+      "code": "sbx_callers",
+      "message": "The gateway's mint_policy does not accept a pass approved at a terminal alone: add \"human\" to its callers, then run this again.",
+      "next": "keylatch gateway status"
+    },
+    {
       "code": "sbx_choice_invalid",
       "message": "That is not one of the numbers shown.",
       "next": "keylatch setup sbx <sandbox>"

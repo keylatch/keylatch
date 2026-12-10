@@ -64,6 +64,8 @@ type GitHubMintOptions struct {
 type mintGitHubRequest struct {
 	Repository  string            `json:"repository"`
 	Permissions map[string]string `json:"permissions,omitempty"`
+	// defaulted is set when the caller named no permissions.
+	defaulted bool
 }
 
 type mintGitHubReply struct {
@@ -105,6 +107,9 @@ func (s *Server) mintGitHubHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(t.Repositories) > 0 && req.defaulted {
+		req.Permissions = mint.LimitedPermissions(opts.Policy)
+	}
 	mreq := mint.Request{Repository: req.Repository, Permissions: req.Permissions}
 	caller := tokenCaller(t)
 	if caller == mint.CallerAgent || t.LLMSession {
@@ -119,7 +124,9 @@ func (s *Server) mintGitHubHandler(w http.ResponseWriter, r *http.Request) {
 			s.logMint(ctx, opts, caller, mreq, time.Time{}, audit.OutcomeDenied, "repository_not_approved")
 			return
 		}
-		check = func() error { return mint.CheckGitHubAppApproved(opts.Policy, caller, mreq, t.Repositories) }
+		check = func() error {
+			return mint.CheckGitHubAppApproved(opts.Policy, caller, mreq, t.Repositories, t.PlatformApproved())
+		}
 	}
 	if err := check(); err != nil {
 		writeError(w, http.StatusForbidden, "mint_denied", "mint denied by policy")
@@ -198,6 +205,7 @@ func decodeMintRequest(w http.ResponseWriter, r *http.Request) (mintGitHubReques
 	}
 	if len(req.Permissions) == 0 {
 		req.Permissions = maps.Clone(defaultMintPermissions)
+		req.defaulted = true
 	}
 	for k, v := range req.Permissions {
 		if k == "administration" {

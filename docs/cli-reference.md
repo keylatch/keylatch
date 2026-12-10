@@ -1985,7 +1985,11 @@ that is not a boundary against a program that hides what it is.
 The sandbox keeps a pass for an hour without use. If it was unused longer, the
 helper prints nothing and says to run this command again. GitHub must be
 connected first; this command starts that when it is not. The gateway must be
-running with its GitHub mint connection set. Run it yourself in a terminal.
+running with its GitHub mint connection set, and its mint_policy must accept
+the pass: either you approve with polkit, Touch ID or Windows Hello, or the
+policy lists "human" in its callers. This is checked before you are asked.
+With the pass the sandbox can read and change code and pull requests in that
+repository. Run it yourself in a terminal.
 ```
 
 Examples:

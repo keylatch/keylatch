@@ -180,7 +180,7 @@ func TestApprovedHumanMintsForItsOneRepositoryUnderTheDefaultCallers(t *testing.
 	one := []string{"keylatch/keylatch"}
 
 	require.Error(t, mint.CheckGitHubApp(p, mint.CallerHuman, req("keylatch/keylatch", contentsWrite)), "without the approval a human is refused")
-	require.NoError(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, req("keylatch/keylatch", contentsWrite), one))
+	require.NoError(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, req("keylatch/keylatch", contentsWrite), one, true))
 }
 
 func TestApprovedHumanGetsNothingBeyondTheCallerRule(t *testing.T) {
@@ -188,24 +188,24 @@ func TestApprovedHumanGetsNothingBeyondTheCallerRule(t *testing.T) {
 	r := func(repo string) mint.Request { return req(repo, contentsWrite) }
 
 	// Another repository, though the policy allows it.
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, r("abugodev/site"), one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, r("abugodev/site"), one, true), mint.ErrDenied)
 	// A repository the policy does not list.
 	p := basePolicy()
 	p.AllowRepos = []string{"abugodev/site"}
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r("keylatch/keylatch"), []string{"keylatch/keylatch"}), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r("keylatch/keylatch"), []string{"keylatch/keylatch"}, true), mint.ErrDenied)
 	// The deny list wins.
 	p = basePolicy()
 	p.DenyOwners = []string{"keylatch"}
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r("keylatch/keylatch"), one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r("keylatch/keylatch"), one, true), mint.ErrDenied)
 	// The permission ceiling applies.
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, req("keylatch/keylatch", map[string]string{"administration": "write"}), one), mint.ErrDenied)
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, req("keylatch/keylatch", map[string]string{"contents": "admin"}), one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, req("keylatch/keylatch", map[string]string{"administration": "write"}), one, true), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, req("keylatch/keylatch", map[string]string{"contents": "admin"}), one, true), mint.ErrDenied)
 	// No policy denies.
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(nil, mint.CallerHuman, r("keylatch/keylatch"), one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(nil, mint.CallerHuman, r("keylatch/keylatch"), one, true), mint.ErrDenied)
 	// A policy that cannot be honoured stays invalid.
 	bad := basePolicy()
 	bad.MaxTTL = 7200
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(bad, mint.CallerHuman, r("keylatch/keylatch"), one), mint.ErrInvalidPolicy)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(bad, mint.CallerHuman, r("keylatch/keylatch"), one, true), mint.ErrInvalidPolicy)
 }
 
 func TestApprovedExceptionIsOnlyForOneRepositoryAndAHuman(t *testing.T) {
@@ -214,22 +214,65 @@ func TestApprovedExceptionIsOnlyForOneRepositoryAndAHuman(t *testing.T) {
 	one := []string{"keylatch/keylatch"}
 
 	// Several approved repositories: the ordinary caller rule applies.
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, r, two), mint.ErrDenied)
-	assert.NoError(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerService, r, two))
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, r, two, true), mint.ErrDenied)
+	assert.NoError(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerService, r, two, true))
 	// An agent never mints, approved or not.
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerAgent, r, one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerAgent, r, one, true), mint.ErrDenied)
 	// An unknown or empty kind is not a human.
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerKind(""), r, one), mint.ErrDenied)
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerKind("machine"), r, one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerKind(""), r, one, true), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerKind("machine"), r, one, true), mint.ErrDenied)
 	// A policy that lists its callers is followed as written: no human exception, and host is not added.
 	p := basePolicy()
 	p.Callers = []string{"service"}
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r, one), mint.ErrDenied)
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHost, r, one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r, one, true), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHost, r, one, true), mint.ErrDenied)
 	p.Callers = []string{"service", "human"}
-	assert.NoError(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r, one))
+	assert.NoError(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r, one, true))
 	// A request outside the approved list is refused for every kind.
-	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerService, req("abugodev/site", contentsWrite), one), mint.ErrDenied)
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerService, req("abugodev/site", contentsWrite), one, true), mint.ErrDenied)
 	// Names compare without case, as GitHub does.
-	assert.NoError(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, req("Keylatch/Keylatch", contentsWrite), []string{"keylatch/keylatch"}))
+	assert.NoError(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, req("Keylatch/Keylatch", contentsWrite), []string{"keylatch/keylatch"}, true))
+}
+
+func TestApprovedHumanNeedsAPlatformApprovalUnlessThePolicyNamesHumans(t *testing.T) {
+	r := req("keylatch/keylatch", contentsWrite)
+	one := []string{"keylatch/keylatch"}
+
+	// A terminal answer alone, under the default callers.
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerHuman, r, one, false), mint.ErrDenied)
+	assert.False(t, mint.AcceptsApprovedHuman(basePolicy(), false))
+	assert.True(t, mint.AcceptsApprovedHuman(basePolicy(), true))
+
+	// The defaults spelled out are the owner's choice, whatever the approval.
+	p := basePolicy()
+	p.Callers = []string{"service", "host"}
+	assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r, one, true), mint.ErrDenied)
+	assert.False(t, mint.AcceptsApprovedHuman(p, true))
+
+	// The owner names humans: a terminal answer is enough.
+	p.Callers = []string{"service", "human"}
+	assert.NoError(t, mint.CheckGitHubAppApproved(p, mint.CallerHuman, r, one, false))
+	assert.True(t, mint.AcceptsApprovedHuman(p, false))
+	assert.False(t, mint.AcceptsApprovedHuman(nil, true))
+}
+
+func TestLimitedTokenAsksForNoMoreThanPushAndPullRequests(t *testing.T) {
+	one := []string{"keylatch/keylatch"}
+	for _, perms := range []map[string]string{
+		{"issues": "read"}, {"contents": "admin"}, {"metadata": "write"}, {"workflows": "write"}, {"contents": "write", "actions": "read"},
+	} {
+		p := basePolicy()
+		p.PermissionCeiling = map[string]string{"contents": "admin", "metadata": "admin", "issues": "write", "workflows": "write", "actions": "write"}
+		assert.ErrorIs(t, mint.CheckGitHubAppApproved(p, mint.CallerService, req("keylatch/keylatch", perms), one, true), mint.ErrDenied, "%v", perms)
+	}
+	assert.NoError(t, mint.CheckGitHubAppApproved(basePolicy(), mint.CallerService, req("keylatch/keylatch", map[string]string{"contents": "read"}), one, true))
+}
+
+func TestLimitedPermissionsAreTheCapCutByThePolicyCeiling(t *testing.T) {
+	assert.Equal(t, map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}, mint.LimitedPermissions(nil))
+	p := basePolicy()
+	p.PermissionCeiling = map[string]string{"contents": "read", "pull_requests": "write", "metadata": "admin", "issues": "write"}
+	assert.Equal(t, map[string]string{"contents": "read", "pull_requests": "write", "metadata": "read"}, mint.LimitedPermissions(p))
+	p.PermissionCeiling = map[string]string{"issues": "write"}
+	assert.Empty(t, mint.LimitedPermissions(p))
 }

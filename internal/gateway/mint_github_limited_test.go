@@ -100,3 +100,64 @@ func TestMintGitHub_RevokedLimitedTokenIsRefused(t *testing.T) {
 		t.Fatalf("a revoked limited token: got %d", w.Code)
 	}
 }
+
+// A terminal answer alone does not let a person's token mint under the
+// default callers; the platform's confirmation does.
+func TestMintGitHub_LimitedHumanTokenNeedsAPlatformApproval(t *testing.T) {
+	h := newMintHarness(t, testMintPolicy, true)
+	for _, approval := range []string{"tty", ""} {
+		if w := h.post(h.limitedVia(callerkind.Human, approval, "octo/app"), `{"repository":"octo/app"}`); w.Code != http.StatusForbidden {
+			t.Errorf("approval %q: got %d", approval, w.Code)
+		}
+	}
+	if w := h.post(h.limitedVia(callerkind.Human, "tty+touchid", "octo/app"), `{"repository":"octo/app"}`); w.Code != http.StatusOK {
+		t.Errorf("platform approval: got %d", w.Code)
+	}
+	// The owner may name humans, and then a terminal answer is enough.
+	named := &config.GitHubAppMintPolicy{AllowRepos: []string{"octo/app"}, Callers: []string{"service", "human"}}
+	h = newMintHarness(t, named, true)
+	if w := h.post(h.limitedVia(callerkind.Human, "tty", "octo/app"), `{"repository":"octo/app"}`); w.Code != http.StatusOK {
+		t.Errorf("callers list with human: got %d", w.Code)
+	}
+	// The defaults spelled out are the owner's choice: no exception.
+	spelled := &config.GitHubAppMintPolicy{AllowRepos: []string{"octo/app"}, Callers: []string{"service", "host"}}
+	h = newMintHarness(t, spelled, true)
+	if w := h.post(h.limitedVia(callerkind.Human, "tty+polkit", "octo/app"), `{"repository":"octo/app"}`); w.Code != http.StatusForbidden {
+		t.Errorf("spelled-out defaults: got %d", w.Code)
+	}
+}
+
+func TestMintGitHub_LimitedTokenIsCappedToPushAndPullRequests(t *testing.T) {
+	wide := &config.GitHubAppMintPolicy{
+		AllowRepos:        []string{"octo/app"},
+		PermissionCeiling: map[string]string{"contents": "admin", "pull_requests": "write", "metadata": "read", "issues": "write", "workflows": "write"},
+	}
+	h := newMintHarness(t, wide, true)
+	j := h.limitedAs(callerkind.Human, "octo/app")
+	for _, body := range []string{
+		`{"repository":"octo/app","permissions":{"issues":"write"}}`,
+		`{"repository":"octo/app","permissions":{"workflows":"write"}}`,
+		`{"repository":"octo/app","permissions":{"contents":"admin"}}`,
+	} {
+		if w := h.post(j, body); w.Code != http.StatusForbidden {
+			t.Errorf("%s: got %d", body, w.Code)
+		}
+	}
+	if len(h.gh.posts) != 0 {
+		t.Fatal("GitHub was asked for a token")
+	}
+
+	// With no permissions named, the cap cut by a stricter policy is used.
+	strict := &config.GitHubAppMintPolicy{
+		AllowRepos:        []string{"octo/app"},
+		PermissionCeiling: map[string]string{"contents": "read", "pull_requests": "write", "metadata": "read"},
+	}
+	h = newMintHarness(t, strict, true)
+	if w := h.post(h.limitedAs(callerkind.Human, "octo/app"), `{"repository":"octo/app"}`); w.Code != http.StatusOK {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+	perms := h.gh.posts[0]["permissions"].(map[string]any)
+	if perms["contents"] != "read" || perms["pull_requests"] != "write" || perms["metadata"] != "read" || len(perms) != 3 {
+		t.Fatalf("permissions = %v", perms)
+	}
+}

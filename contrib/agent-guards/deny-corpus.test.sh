@@ -166,7 +166,7 @@ for cmd in "${ALLOW[@]}"; do check 0 "$cmd"; done
 
 for h in $HARNESSES; do
 	# shellcheck disable=SC2088
-	for path in "$HOME/.bash_history" "$HOME/.local/share/atuin/history.db" "$HOME/.keylatch/config.yaml" "$HOME/.ssh" "$HOME" "$HOME/.kube/config" "$HOME/.kube" "$HOME/.netrc" "$HOME/.config/gcloud/credentials.db" "$HOME/.docker" "$HOME/.git-credentials" "$HOME/.terraform.d/credentials.tfrc.json" "$HOME/./.ssh/id_rsa" "$HOME//.ssh/id_rsa" "$HOME/proj/../.ssh/id_rsa" "~/.ssh/id_rsa" "~/./.aws/credentials"; do
+	for path in "$HOME/.bash_history" "$HOME/.local/share/atuin/history.db" "$HOME/.keylatch/config.yaml" "$HOME/.ssh" "$HOME" "$HOME/.kube/config" "$HOME/.kube" "$HOME/.netrc" "$HOME/.config/gcloud/credentials.db" "$HOME/.docker" "$HOME/.git-credentials" "$HOME/.terraform.d/credentials.tfrc.json" "$HOME/.config/keylatch/config.json" "$HOME/.config/keylatch" "$HOME/./.ssh/id_rsa" "$HOME//.ssh/id_rsa" "$HOME/proj/../.ssh/id_rsa" "~/.ssh/id_rsa" "~/./.aws/credentials"; do
 		run_guard "$h" "$(read_payload "$h" "$path")"
 		if verdict_ok "$h" deny; then
 			PASS=$((PASS + 1))

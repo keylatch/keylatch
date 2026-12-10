@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keylatch/keylatch/internal/callerkind"
+	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/githubapp"
@@ -28,6 +29,7 @@ import (
 	"github.com/keylatch/keylatch/internal/mintsession"
 	"github.com/keylatch/keylatch/internal/onboarding"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/policy/mint"
 	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/sbxhelper"
 )
@@ -81,7 +83,11 @@ that is not a boundary against a program that hides what it is.
 The sandbox keeps a pass for an hour without use. If it was unused longer, the
 helper prints nothing and says to run this command again. GitHub must be
 connected first; this command starts that when it is not. The gateway must be
-running with its GitHub mint connection set. Run it yourself in a terminal.`,
+running with its GitHub mint connection set, and its mint_policy must accept
+the pass: either you approve with polkit, Touch ID or Windows Hello, or the
+policy lists "human" in its callers. This is checked before you are asked.
+With the pass the sandbox can read and change code and pull requests in that
+repository. Run it yourself in a terminal.`,
 		Example: `  keylatch setup sbx my-sandbox`,
 		Args:    cobra.ExactArgs(1),
 		RunE:    runSetupSBX,
@@ -107,17 +113,21 @@ func runSetupSBX(c *cobra.Command, args []string) error {
 	}
 	out := c.OutOrStdout()
 	s := &sbxSetup{
-		out:     out,
-		in:      bufio.NewReader(c.InOrStdin()),
-		name:    name,
-		dir:     sbxhelper.Dir(paths.ConfigDir(env), name),
-		binary:  binary,
-		github:  newGitHubSetup(c, out, githubapp.Config{}),
-		sbx:     runSBX,
-		approve: approveSBXPass,
-		issue:   func(_ context.Context, repo string) (string, string, error) { return issueSBXToken(env, name, repo) },
-		revoke:  func(_ context.Context, keep string) error { return revokeSBXTokens(env, name, keep) },
-		listen:  sbxGatewayListen,
+		out:      out,
+		in:       bufio.NewReader(c.InOrStdin()),
+		name:     name,
+		dir:      sbxhelper.Dir(paths.ConfigDir(env), name),
+		binary:   binary,
+		github:   newGitHubSetup(c, out, githubapp.Config{}),
+		sbx:      runSBX,
+		approve:  approveSBXPass,
+		policy:   sbxMintPolicy,
+		platform: presence.PlatformAvailable,
+		issue: func(_ context.Context, repo, approval string) (string, string, error) {
+			return issueSBXToken(env, name, repo, approval)
+		},
+		revoke: func(_ context.Context, keep string) error { return revokeSBXTokens(env, name, keep) },
+		listen: sbxGatewayListen,
 	}
 	return s.run(c.Context())
 }
@@ -134,9 +144,16 @@ type sbxSetup struct {
 	// sbx runs the Docker Sandboxes command and returns its standard output.
 	sbx func(ctx context.Context, timeout time.Duration, args ...string) (string, error)
 	// approve asks the person to allow the pass; the text is what they read.
-	approve func(ctx context.Context, summary string) error
-	// issue makes the gateway token limited to repo and returns it and its id.
-	issue func(ctx context.Context, repo string) (jwt, id string, err error)
+	// It returns how they approved, the presence method.
+	approve func(ctx context.Context, summary string) (method string, err error)
+	// policy is the gateway's GitHub mint policy, nil when it has none.
+	policy func() *config.GitHubAppMintPolicy
+	// platform reports that an approval can be backed by the platform's own
+	// confirmation (polkit, Touch ID, Windows Hello).
+	platform func() bool
+	// issue makes the gateway token limited to repo, records how it was
+	// approved, and returns it and its id.
+	issue func(ctx context.Context, repo, approval string) (jwt, id string, err error)
 	// revoke ends the sandbox's gateway tokens other than keep ("" ends all).
 	revoke func(ctx context.Context, keep string) error
 	listen func() string
@@ -355,6 +372,10 @@ func (s *sbxSetup) givePass(ctx context.Context, a onboarding.Asker) error {
 	if s.lastErr != nil && !errors.Is(s.lastErr, onboarding.ErrSbxPassMissing) {
 		return s.lastErr
 	}
+	// Say what to change before the person is asked anything.
+	if !mint.AcceptsApprovedHuman(s.policy(), s.platform()) {
+		return onboarding.ErrSbxCallers
+	}
 	repos, err := s.repositories(ctx)
 	if err != nil {
 		return onboarding.ErrConnectRetry.With(err)
@@ -370,12 +391,17 @@ func (s *sbxSetup) givePass(ctx context.Context, a onboarding.Asker) error {
 	fmt.Fprintf(s.out, "\n2 of 2  Keylatch will give Docker Sandboxes a GitHub pass for %s only.\n"+
 		"Each pass lasts one hour. The agent in the sandbox does not see it.\n"+
 		"Keylatch cannot check each request the sandbox makes with it.\n", repo)
-	summary := fmt.Sprintf("Give the Docker Sandbox %q a GitHub pass for %s only. Each pass lasts one hour; the sandbox's gateway token renews while used, for up to 30 days. Keylatch cannot check or record each request the sandbox makes with a pass.", s.name, repo)
-	if err := s.approve(ctx, summary); err != nil {
+	summary := fmt.Sprintf("Give the Docker Sandbox %q a GitHub pass for %s only. With it the sandbox can read and change code and pull requests in that repository. Each pass lasts one hour, and the right to ask for passes stays on this computer for up to 30 days while it is used. Keylatch cannot check or record each request the sandbox makes with a pass.", s.name, repo)
+	method, err := s.approve(ctx, summary)
+	if err != nil {
 		return onboarding.ErrSbxNotApproved.With(err)
 	}
+	// An approval at the terminal alone is accepted only if the policy says so.
+	if !mint.AcceptsApprovedHuman(s.policy(), strings.HasPrefix(method, "tty+")) {
+		return onboarding.ErrSbxCallers
+	}
 
-	jwt, id, err := s.issue(ctx, repo)
+	jwt, id, err := s.issue(ctx, repo, method)
 	if err != nil {
 		return onboarding.ErrSbxRegisterFailed.With(err)
 	}
@@ -405,15 +431,20 @@ func (s *sbxSetup) givePass(ctx context.Context, a onboarding.Asker) error {
 	return nil
 }
 
-// reach runs git inside the sandbox against the repository. It works only if
-// Docker Sandboxes puts the pass into the sandbox's git requests too.
+// reach asks GitHub from inside the sandbox for the repository's push
+// advertisement, a read-only request that GitHub answers 401 without a
+// credential even for a public repository, so a 200 shows the sandbox tool
+// put the pass into the request. A plain git ls-remote would prove nothing for
+// a public repository.
 func (s *sbxSetup) reach(ctx context.Context) error {
 	grant, err := sbxhelper.Read(s.dir, s.name)
 	if err != nil {
 		return failureToStep(err)
 	}
 	s.screen.reach = grant.Repository
-	if _, err := s.sbx(ctx, sbxSlow, "exec", s.name, "--", "git", "ls-remote", "https://github.com/"+grant.Repository, "HEAD"); err != nil {
+	url := "https://github.com/" + grant.Repository + ".git/info/refs?service=git-receive-pack"
+	status, err := s.sbx(ctx, sbxSlow, "exec", s.name, "--", "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", url)
+	if err != nil || strings.TrimSpace(status) != "200" {
 		return onboarding.ErrSbxNotReached.With(err)
 	}
 	return nil
@@ -448,21 +479,31 @@ func (g *githubSetup) repositories(ctx context.Context) ([]string, error) {
 
 // approveSBXPass asks the person to allow the pass and checks that the answer
 // covers the text they read.
-func approveSBXPass(ctx context.Context, summary string) error {
+func approveSBXPass(ctx context.Context, summary string) (string, error) {
 	proof, err := requirePresence(ctx, presence.ActionGatewayToken, "%s", summary)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !proof.Covers(presence.ActionGatewayToken, summary) {
-		return NewSecurityBlock("the approval does not cover this pass")
+		return "", NewSecurityBlock("the approval does not cover this pass")
 	}
-	return nil
+	return proof.Method, nil
+}
+
+// sbxMintPolicy is the operator's mint policy of the gateway's GitHub
+// connection, or nil.
+func sbxMintPolicy() *config.GitHubAppMintPolicy {
+	cfg, err := operatorConfig()
+	if err != nil {
+		return nil
+	}
+	return githubAppMintPolicy(cfg, settingsFromConfig(cfg).GitHubMint)
 }
 
 // issueSBXToken makes the gateway token of a sandbox: limited to the one
 // repository, valid for an hour and renewed by use. The limit is part of the
 // signed token; it cannot be widened by renewing it or by editing the store.
-func issueSBXToken(env llmcontext.Lookup, name, repo string) (jwt, id string, err error) {
+func issueSBXToken(env llmcontext.Lookup, name, repo, approval string) (jwt, id string, err error) {
 	caller := callerkind.Local(env, interactiveStdin()).Kind
 	if caller == callerkind.Agent {
 		return "", "", errors.New("an agent session cannot make a GitHub pass")
@@ -476,6 +517,7 @@ func issueSBXToken(env llmcontext.Lookup, name, repo string) (jwt, id string, er
 		Actor:        sbxActor + name,
 		Capabilities: []string{token.MintRepositoryCapability},
 		Repositories: []string{repo},
+		Approval:     approval,
 		TTL:          token.MaxTTL,
 		RenewUntil:   time.Now().Add(sbxPassWindow),
 		Caller:       caller,

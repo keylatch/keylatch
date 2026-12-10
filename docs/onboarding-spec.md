@@ -154,6 +154,7 @@ A build without the list, such as a development build, does not suggest the desk
 | no_agents | No agent was found on this machine. | keylatch setup agent &lt;name&gt; |
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
 | request_invalid | The app sent a request that could not be read. Restart the app and try again. | keylatch doctor |
+| sbx_callers | The gateway's mint_policy does not accept a pass approved at a terminal alone: add "human" to its callers, then run this again. | keylatch gateway status |
 | sbx_choice_invalid | That is not one of the numbers shown. | keylatch setup sbx &lt;sandbox&gt; |
 | sbx_missing | Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again. | keylatch setup sbx &lt;sandbox&gt; |
 | sbx_not_approved | The GitHub pass was not given because it was not approved. | keylatch setup sbx &lt;sandbox&gt; |
