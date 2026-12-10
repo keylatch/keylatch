@@ -1942,10 +1942,9 @@ a test request from inside the container. It changes nothing in your project,
 so teammates without Keylatch are not affected.
 
 Start the dev container as usual first. After you rebuild it, run this again.
-Each container gets a pass of its own. It lasts 1 hour from when it was made; once it
-has expired, requests from the container are refused until you run this command
-again. A container that can control
-Docker is refused.
+Each container gets a pass of its own. The pass keeps working while it is used, for up to 30 days. It ends after an hour unused; running the command again renews it.
+Once it has ended, requests from the container are refused until you run this
+command again. A container that can control Docker is refused.
 ```
 
 Examples:
@@ -1970,11 +1969,9 @@ only the gateway container can read; nothing secret goes in a command line or
 a file on this computer. Run it again at any time: it skips what is done.
 
 With --agent, connect a container that is already running instead: it joins
-Keylatch's network, gets a pass in a file only its user can read and one marked
-block in that user's shell profile, and sends a test request from inside. A
-container that can control Docker is refused. Each container gets a pass of its
-own, good for 1 hour from when it was made; after that, requests from
-the container are refused until you run the command again.
+Keylatch's network, gets a pass of its own in a file only its user can read and
+one marked block in that user's shell profile, and sends a test request from
+inside. A container that can control Docker is refused. The pass keeps working while it is used, for up to 30 days. It ends after an hour unused; running the command again renews it.
 ```
 
 | Flag | Default | Description |

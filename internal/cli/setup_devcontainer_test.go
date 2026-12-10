@@ -249,7 +249,7 @@ func TestSetupDevContainerFinishesAfterARequestFromInsideAndChangesNoProjectFile
 		`ok  Found the dev container for "` + filepath.Base(project) + `"`,
 		"ok  Connected it to Keylatch", "ok  A test request from inside the container worked",
 		"Finished. Open a new terminal in the container.", "After you rebuild the container, run this command again.",
-		"It works until", "1 hour after it was made", "requests from the container", "are refused until you run this command again",
+		"This container has a pass of its own.", "while it is used, for up to 30 days", "It ends after an hour unused",
 	}
 	at := 0
 	for _, s := range order {
@@ -322,7 +322,7 @@ func TestSetupDevContainerMakesANewPassWhenTheOldOneHasExpired(t *testing.T) {
 	w.folderOf[ctrID] = project
 	out, _, err := caRun(t, strings.NewReader(""), "setup", "devcontainer")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "Let this container use OpenRouter for 1 hour?")
+	assert.Contains(t, out, "Let this container use OpenRouter for up to 30 days while it uses it?")
 	file, first := w.containerPass()
 	assert.Contains(t, file, "/tokens/t/docker-", "the pass is the container's own, not the shared one")
 	assert.NotContains(t, file, "docker-agents")
@@ -331,7 +331,7 @@ func TestSetupDevContainerMakesANewPassWhenTheOldOneHasExpired(t *testing.T) {
 	w.files[file] = mintPass(time.Now().Add(-time.Minute), "old")
 	out, _, err = caRun(t, strings.NewReader(""), "setup", "devcontainer")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "Let this container use OpenRouter for 1 hour?")
+	assert.Contains(t, out, "Let this container use OpenRouter for up to 30 days while it uses it?")
 	assert.NotEqual(t, first, w.pass())
 	assert.Equal(t, w.pass(), w.boxes[ctrID].token, "the new pass replaced the old one in the container")
 }
@@ -440,7 +440,7 @@ func TestSetupDevContainerStaysWithinItsUsabilityBudget(t *testing.T) {
 	project := attachFixture(t, w)
 	w.folderOf[ctrID], w.folderOf[ctrID2] = project, project
 	w.setPass(time.Now().Add(-time.Minute), "")
-	st, err := dockerStack()
+	st, err := dockerStack(w)
 	require.NoError(t, err)
 	st.Docker = w
 	screen := &countingScreen{choice: "second"}
@@ -457,7 +457,7 @@ func TestSetupDockerFinishNamesTheAgentCommand(t *testing.T) {
 	dockerFixture(t, w, "BW-ID", "BW-SECRET", "BW-PASSWORD", "OR-KEY")
 	out, _, err := caRun(t, strings.NewReader("2\n"), "setup", "docker")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "Finished. To connect an agent's container, run:\n  keylatch setup docker --agent <container>\n")
+	assert.Contains(t, out, "To connect an agent's container, run:\n  keylatch setup docker --agent <container>\n")
 	assert.True(t, bytes.Contains([]byte(out), []byte("keylatch setup devcontainer")))
 }
 
@@ -524,7 +524,7 @@ func TestSetupDevContainerBudgetHoldsWithEveryQuestionAsked(t *testing.T) {
 	w := newAttachWorld(t, &ctr{name: "app", secOpt: []string{"seccomp=unconfined"}})
 	project := attachFixture(t, w)
 	w.folderOf[ctrID] = filepath.Dir(project)
-	st, err := dockerStack()
+	st, err := dockerStack(w)
 	require.NoError(t, err)
 	st.Docker = w
 	screen := &countingScreen{choice: "yes"}

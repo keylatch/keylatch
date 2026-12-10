@@ -27,13 +27,12 @@ a test request from inside the container. It changes nothing in your project,
 so teammates without Keylatch are not affected.
 
 Start the dev container as usual first. After you rebuild it, run this again.
-Each container gets a pass of its own. It lasts ` + dockersetup.PassLife + ` from when it was made; once it
-has expired, requests from the container are refused until you run this command
-again. A container that can control
-Docker is refused.`,
+Each container gets a pass of its own. ` + dockersetup.PassTerms + `
+Once it has ended, requests from the container are refused until you run this
+command again. A container that can control Docker is refused.`,
 		Example: `  keylatch setup devcontainer`,
 		Args:    cobra.NoArgs,
-		RunE:    func(c *cobra.Command, _ []string) error { return runSetupAttach(c, "") },
+		RunE:    runSetupDevContainer,
 	}
 }
 
@@ -46,19 +45,29 @@ func refuseAgentSession() error {
 	return nil
 }
 
-// runSetupAttach connects a running container: the one named, or else the dev
-// container of the folder the person is in.
-func runSetupAttach(c *cobra.Command, agent string) error {
+func runSetupDevContainer(c *cobra.Command, _ []string) error {
 	if err := refuseAgentSession(); err != nil {
 		return err
 	}
 	if !setupDockerTerminal() {
 		return withExitCode(exitcode.UserError, onboarding.ErrTerminalRequired)
 	}
-	st, err := dockerStack()
-	if err != nil {
-		return withExitCode(exitcode.UserError, err)
+	return runSetupAttach(c, "")
+}
+
+// runSetupAttach connects a running container: the one named, or else the dev
+// container of the folder the person is in. The agent session and the terminal
+// were checked by the caller, before any docker call.
+func runSetupAttach(c *cobra.Command, agent string) error {
+	if c.Flags().Lookup("agent") != nil && c.Flags().Changed("agent") && agent == "" {
+		return withExitCode(exitcode.UserError, onboarding.ErrContainerNone.With(nil))
 	}
+	sess, err := openDocker(c)
+	if err != nil {
+		return err
+	}
+	defer sess.release()
+	st, ctx, out := sess.st, sess.ctx, sess.out
 	folder, err := os.Getwd()
 	if err != nil {
 		return withExitCode(exitcode.UserError, onboarding.ErrDevContainerNone.With(err))
@@ -67,22 +76,13 @@ func runSetupAttach(c *cobra.Command, agent string) error {
 	if agent != "" {
 		at.Next = "keylatch setup docker --agent " + agent
 	}
-	ctx := c.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	out := c.OutOrStdout()
 	screen := &terminalScreen{in: c.InOrStdin(), out: out}
 	fmt.Fprintln(out)
 	res := onboarding.Run(ctx, attachPlan(at, st, screen, out), screen)
 	if res.State == onboarding.StateFinished {
 		fmt.Fprint(out, "\nFinished. Open a new terminal in the container.\n"+
-			"After you rebuild the container, run this command again.\n")
-		if exp, err := at.PassExpires(ctx); err == nil {
-			fmt.Fprintf(out, "This container has a pass of its own. It works until %s, %s after it was made.\n"+
-				"After that, requests from the container are refused until you run this command again;\n"+
-				"it asks you to type \"yes\" for a new pass.\n", exp.Local().Format("15:04"), dockersetup.PassLife)
-		}
+			"After you rebuild the container, run this command again.\n"+
+			"This container has a pass of its own. "+dockersetup.PassTerms+"\n")
 		return nil
 	}
 	if res.State == onboarding.StateSaved {
@@ -90,8 +90,7 @@ func runSetupAttach(c *cobra.Command, agent string) error {
 	} else {
 		fmt.Fprintln(out)
 	}
-	fmt.Fprintf(out, "  !!  %s\nNext: %s\n", res.Failed.Message, res.Failed.Next)
-	return &CLIError{Class: "SetupFailed", Code: exitcode.OperationFailed, Message: res.Failed.Message, Quiet: true, Cause: res.Failed}
+	return failedDocker(out, res.Failed)
 }
 
 // attachPlan is the checks that connect a container, and the request from
@@ -102,6 +101,8 @@ func attachPlan(at *dockersetup.Attach, st *dockersetup.Stack, screen onboarding
 		Path: onboarding.PathDevContainer,
 		Checks: []onboarding.Check{
 			{ID: "docker", Test: st.Preflight},
+			{ID: "target", Test: func(ctx context.Context) error { _, err := st.Target(ctx); return err },
+				Fix: func(ctx context.Context, a onboarding.Asker) error { return confirmTarget(ctx, a, st) }},
 			{ID: "container",
 				Test: func(ctx context.Context) error {
 					if err := at.Find(ctx); err != nil {
@@ -117,7 +118,7 @@ func attachPlan(at *dockersetup.Attach, st *dockersetup.Stack, screen onboarding
 			{ID: "gateway", Test: at.Ready},
 			{ID: "pass", Test: at.PassLive,
 				Fix: func(ctx context.Context, _ onboarding.Asker) error {
-					fmt.Fprintf(out, "\nLet this container use OpenRouter for %s?\n", dockersetup.PassLife)
+					fmt.Fprintln(out, "\nLet this container use OpenRouter for up to 30 days while it uses it?\nIt ends after an hour unused; running this command again renews it.")
 					return at.PassCreate(ctx)
 				}},
 			{ID: "connected", OK: "Connected it to Keylatch", Test: at.Connected,

@@ -484,12 +484,13 @@ cat "$d/token"
 `
 }
 
-// tryScript sends the test request with the token from the file. The token
+// tryScript sends the same one-token chat request as setup docker, with the
+// token from the file. The token
 // goes to curl on its standard input, never in an argument.
 func (a *Attach) tryScript() string {
 	return scriptHead + `command -v curl >/dev/null 2>&1 || exit 127
 t=$(cat "$d/token")
-printf 'header = "Authorization: Bearer %s"\n' "$t" | curl -sS --max-time 30 -o /dev/null -w '%{http_code}' --config - '` + a.Stack.Address() + tryPath + `'
+printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\ndata = "%s"\n' "$t" '` + strings.ReplaceAll(tryBody, `"`, `\"`) + `' | curl -sS --max-time 30 -o /dev/null -w '%{http_code}' --config - '` + a.Stack.Address() + chatPath + `'
 `
 }
 
@@ -673,7 +674,7 @@ func (a *Attach) Connected(ctx context.Context) error {
 	if err := a.hostFolders(ctx); err != nil {
 		return err
 	}
-	want, err := a.Stack.readPassFile(ctx, a.passFile())
+	want, err := a.Stack.readPass(ctx, a.passFile())
 	if err != nil {
 		return onboarding.ErrDockerNoToken.With(err)
 	}
@@ -703,7 +704,7 @@ func (a *Attach) Connect(ctx context.Context) error {
 	if err := a.hostFolders(ctx); err != nil {
 		return err
 	}
-	tok, err := a.Stack.readPassFile(ctx, a.passFile())
+	tok, err := a.Stack.readPass(ctx, a.passFile())
 	if err != nil {
 		return onboarding.ErrDockerNoToken.With(err)
 	}
@@ -739,7 +740,11 @@ func (a *Attach) Try(ctx context.Context) error {
 		return a.fail(onboarding.ErrDockerTryFailed, errors.New("the container reported a failure"))
 	}
 	if err := a.Stack.try(ctx, a.passFile()); err != nil {
-		return a.fail(onboarding.ErrDockerTryFailed, err)
+		var n *onboarding.NextStepError
+		if errors.As(err, &n) && n.Next == "keylatch setup docker" {
+			return a.fail(n, n.Cause)
+		}
+		return err
 	}
 	return nil
 }
@@ -758,7 +763,7 @@ func (a *Attach) Ready(ctx context.Context) error {
 
 // PassExpires is when the pass of this container stops working.
 func (a *Attach) PassExpires(ctx context.Context) (time.Time, error) {
-	tok, err := a.Stack.readPassFile(ctx, a.passFile())
+	tok, err := a.Stack.readPass(ctx, a.passFile())
 	if err != nil {
 		return time.Time{}, err
 	}

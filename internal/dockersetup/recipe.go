@@ -16,6 +16,48 @@ import (
 
 func randRead(b []byte) (int, error) { return rand.Read(b) }
 
+// overrideNames are the files Compose would merge into the recipe by itself.
+var overrideNames = []string{"compose.override.yaml", "compose.override.yml", "docker-compose.override.yaml", "docker-compose.override.yml"}
+
+// CheckFolder makes the recipe folder if needed and refuses one that is not a
+// plain folder, or that holds a compose override: such a file could change
+// where the vault login goes.
+func (s *Stack) CheckFolder() error {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(s.Dir); err != nil || !fi.IsDir() {
+		return onboarding.ErrDockerFolder
+	}
+	for _, n := range overrideNames {
+		p := filepath.Join(s.Dir, n)
+		if _, err := os.Lstat(p); err == nil {
+			e := *onboarding.ErrDockerOverride
+			e.Message += " The file is " + p + "."
+			return &e
+		}
+	}
+	return nil
+}
+
+// writeAtomic writes a file next to its final name and renames it into place,
+// so a symlink at the final name is replaced, never followed.
+func writeAtomic(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, ".tmp-"+name+"-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, name))
+}
+
 // writeRecipe writes the compose file and its values to Dir. It holds nothing
 // secret, so the person never edits it and a new release can replace it.
 func (s *Stack) writeRecipe(ctx context.Context) error {
@@ -32,7 +74,7 @@ func (s *Stack) writeRecipe(ctx context.Context) error {
 		}
 		s.subnet = sub
 	}
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+	if err := s.CheckFolder(); err != nil {
 		return err
 	}
 	compose, err := examples.Docker.ReadFile("docker/setup/compose." + s.vault + ".yaml")
@@ -48,7 +90,7 @@ func (s *Stack) writeRecipe(ctx context.Context) error {
 	files[".env"] = []byte(fmt.Sprintf("KEYLATCH_PROJECT=%s\nKEYLATCH_IMAGE=%s\nKEYLATCH_SUBNET=%s\nKEYLATCH_GATEWAY_IP=%s\n",
 		s.Project, s.Image, s.subnet, s.gatewayIP()))
 	for name, data := range files {
-		if err := os.WriteFile(filepath.Join(s.Dir, name), data, 0o600); err != nil {
+		if err := writeAtomic(s.Dir, name, data); err != nil {
 			return err
 		}
 	}
@@ -99,8 +141,11 @@ func (s *Stack) previousSubnet() (netip.Prefix, bool) {
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		if v, ok := strings.CutPrefix(line, "KEYLATCH_SUBNET="); ok {
-			p, err := netip.ParsePrefix(v)
-			return p, err == nil && p.Addr().Is4() && p.Bits() == 24
+			p, err := netip.ParsePrefix(strings.TrimSpace(v))
+			if err != nil || !p.Addr().Is4() || p.Bits() != 24 || !p.Addr().IsPrivate() {
+				return netip.Prefix{}, false
+			}
+			return p.Masked(), true
 		}
 	}
 	return netip.Prefix{}, false

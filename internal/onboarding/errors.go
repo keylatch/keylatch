@@ -115,8 +115,14 @@ var (
 	ErrDockerVaultLogin        = newError("docker_vault_login", "Your vault did not accept the login. Run this again and check what you paste.", "keylatch setup docker")
 	ErrDockerKeyRejected       = newError("docker_key_rejected", "The service did not accept the key, or could not be reached. Run this again and check the key.", "keylatch setup docker")
 	ErrDockerStart             = newError("docker_start", "Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker.", "keylatch setup docker")
-	ErrDockerNoToken           = newError("docker_no_token", "No pass for your agents was created.", "keylatch setup docker")
+	ErrDockerNoToken           = newError("docker_no_token", "No pass for your agents was created. It is made only when you type yes.", "keylatch setup docker")
 	ErrDockerTryFailed         = newError("docker_try_failed", "The test request did not work.", "keylatch setup docker")
+	ErrDockerOverride          = newError("docker_override", "A compose override file is in Keylatch's Docker folder, and Keylatch does not run with one. Remove it, then run this again.", "keylatch setup docker")
+	ErrDockerFolder            = newError("docker_folder", "Keylatch's Docker folder is not a plain folder. Remove it, then run this again.", "keylatch setup docker")
+	ErrDockerRemote            = newError("docker_remote", "Docker here is on another computer. Keylatch only sets up Docker on this computer.", "keylatch setup docker")
+	ErrDockerBinary            = newError("docker_binary", "Keylatch will not run the docker program it found, because it is a relative path or sits in a folder anyone can write to.", "keylatch setup docker")
+	ErrDockerSocket            = newError("docker_socket", "Docker is reached through a socket Keylatch does not know. Check that it is yours and confirm it, or run this again.", "keylatch setup docker")
+	ErrDockerSocketOwner       = newError("docker_socket_owner", "The Docker socket belongs to another user, so Keylatch will not use it.", "keylatch setup docker")
 	ErrAttachGateway           = newError("attach_gateway", "Keylatch is not running in Docker yet. Set it up first.", "keylatch setup docker")
 	ErrContainerNone           = newError("container_none", "That container is not running. Start it, then run this again.", "keylatch setup docker --agent <container>")
 	ErrDevContainerNone        = newError("devcontainer_none", "No running dev container was found for this folder. Start it from your editor, then run this in the project folder.", "keylatch setup devcontainer")
@@ -131,6 +137,8 @@ var (
 	ErrContainerFolder         = newError("container_folder", "This dev container belongs to another folder than this one.", "keylatch setup devcontainer")
 	ErrContainerWeak           = newError("container_weak", "Docker's safety checks are turned off for this container.", "keylatch setup docker --agent <container>")
 	ErrContainerDeclined       = newError("container_declined", "You chose not to connect this container.", "keylatch setup docker --agent <container>")
+	ErrCannotCheck             = newError("cannot_check", "Keylatch could not check what is already set up, so it changed nothing. Make sure Docker works, then run this again.", "keylatch setup docker")
+	ErrDockerBusy              = newError("docker_busy", "Another Docker setup is already running. Wait for it to end.", "keylatch setup docker")
 	ErrTerminalRequired        = newError("terminal_required", "This command asks you questions, so run it yourself in a terminal.", "keylatch setup docker")
 	ErrInputRequired           = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
@@ -145,10 +153,10 @@ func Catalogue() []*NextStepError {
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
 		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
 		ErrDockerMissing, ErrDockerStopped, ErrDockerOld, ErrDockerImage, ErrDockerNetwork, ErrDockerVaultLogin,
+		ErrDockerOverride, ErrDockerFolder, ErrDockerRemote, ErrDockerBusy,
+		ErrCannotCheck, ErrAttachGateway, ErrContainerNone, ErrDevContainerNone, ErrDevContainerSeveral, ErrContainerControlsDocker, ErrContainerUser, ErrContainerConnect, ErrContainerDeliver, ErrContainerNoCurl, ErrContainerLink, ErrContainerHostFolder, ErrContainerFolder, ErrContainerWeak, ErrContainerDeclined,
+		ErrDockerBinary, ErrDockerSocket, ErrDockerSocketOwner,
 		ErrDockerKeyRejected, ErrDockerStart, ErrDockerNoToken, ErrDockerTryFailed, ErrTerminalRequired, ErrCancelled,
-		ErrAttachGateway, ErrContainerNone, ErrDevContainerNone, ErrDevContainerSeveral, ErrContainerControlsDocker,
-		ErrContainerUser, ErrContainerConnect, ErrContainerDeliver, ErrContainerNoCurl,
-		ErrContainerLink, ErrContainerHostFolder, ErrContainerFolder, ErrContainerWeak, ErrContainerDeclined,
 		ErrKeyRequired, ErrRequestInvalid,
 		ErrAdminRequired, ErrTryPolicy, ErrTryNotRunnable, ErrBrokerBusy, ErrBrokerCooldown, ErrTryBusy,
 		ErrVaultAlreadySet, ErrConnectReplace, ErrConnectRetry,
