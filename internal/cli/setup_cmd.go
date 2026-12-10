@@ -215,10 +215,11 @@ func (r *setupRun) confirm(prompt string) (bool, error) {
 var setupOnWSL = brokerd.OnWSL
 
 // wslNotice is shown before setup saves anything on WSL. It says only what is
-// certain; the root shell is named as a possibility.
-const wslNotice = "Keylatch is running in WSL. It works here, with less protection than on ordinary Linux. " +
-	"A Windows program run by you may be able to open a root shell in this distribution (wsl -u root), " +
-	"which would get around a separate Linux account."
+// certain; the Windows risk is named as a possibility, and the technical
+// reason is in docs/guides/broker-linux.md.
+const wslNotice = "Keylatch works in WSL, with less protection than on ordinary Linux: " +
+	"programs running on Windows may be able to get around it. " +
+	"Keep using it only if you trust the programs on this PC."
 
 // setupEnv describes this machine to the flow.
 var setupEnv = func() onboarding.Env {
