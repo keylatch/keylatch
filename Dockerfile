@@ -140,7 +140,7 @@ RUN set -eu; \
 # Node.js binary) needs. Still no shell and no package manager. The
 # `nonroot` variant runs as UID 65532.
 # -----------------------------------------------------------------------
-FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
+FROM gcr.io/distroless/cc-debian13:nonroot AS runtime
 
 COPY --from=builder /out/keylatch /keylatch
 COPY --from=bitwarden-cli /out/bin/bw /usr/local/bin/bw
