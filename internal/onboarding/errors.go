@@ -119,8 +119,9 @@ var (
 	ErrGitHubExists        = newError("github_exists", "A GitHub connection already exists, so it was left as it is.", "keylatch setup github --replace")
 	ErrSbxMissing          = newError("sbx_missing", "Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again.", "keylatch setup sbx <sandbox>")
 	ErrSbxNotFound         = newError("sbx_sandbox_not_found", "There is no sandbox with that name.", "keylatch setup sbx <sandbox>")
-	ErrSbxUnsupported      = newError("sbx_unsupported", "Connecting a sandbox is not available on Windows yet.", "keylatch doctor")
-	ErrSbxChoiceInvalid    = newError("sbx_choice_invalid", "That is not one of the numbers shown.", "keylatch setup sbx <sandbox>")
+	ErrSbxUnsupported      = newError("sbx_unsupported", "Connecting a sandbox works on Linux and macOS; this computer is not supported yet.", "keylatch setup")
+	ErrSbxChoiceInvalid    = newError("sbx_choice_invalid", "No repository was chosen.", "keylatch setup sbx <sandbox>")
+	ErrSbxNoCurl           = newError("sbx_no_curl", "The sandbox has no curl command, so the pass could not be tested. Install curl in the sandbox, then run this again.", "keylatch setup sbx <sandbox>")
 	ErrSbxNotApproved      = newError("sbx_not_approved", "The GitHub pass was not given because it was not approved.", "keylatch setup sbx <sandbox>")
 	ErrSbxCallers          = newError("sbx_callers", "The gateway's mint_policy does not accept a pass approved at a terminal alone: add \"human\" to its callers, then run this again.", "keylatch gateway status")
 	ErrSbxPassMissing      = newError("sbx_pass_missing", "The sandbox has no working GitHub pass.", "keylatch setup sbx <sandbox>")
@@ -147,7 +148,7 @@ func Catalogue() []*NextStepError {
 		ErrGitHubNotConnected, ErrGitHubTimeout, ErrGitHubNotInstalled, ErrGitHubNoRepos,
 		ErrGitHubFailed, ErrGitHubNotApproved, ErrGitHubNoAccess, ErrGitHubPartial, ErrGitHubCannotCheck, ErrGitHubExists,
 		ErrSbxMissing, ErrSbxNotFound, ErrSbxUnsupported, ErrSbxChoiceInvalid, ErrSbxNotApproved,
-		ErrSbxPassMissing, ErrSbxCallers, ErrSbxPolicy, ErrSbxRegisterFailed, ErrSbxNotReached,
+		ErrSbxPassMissing, ErrSbxCallers, ErrSbxPolicy, ErrSbxRegisterFailed, ErrSbxNotReached, ErrSbxNoCurl,
 	}
 	out := make([]*NextStepError, len(all))
 	for i, e := range all {

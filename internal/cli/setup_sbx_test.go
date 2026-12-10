@@ -5,9 +5,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +67,7 @@ secret)
     ;;
   esac ;;
 exec)
+  [ -f "$d/no-curl" ] && exit 127
   if [ -f "$d/no-reach" ] || [ ! -s "$d/applied" ]; then printf 401; else printf 200; fi
   ;;
 esac
@@ -83,6 +88,7 @@ type sbxRig struct {
 	// confirmation exists on this computer.
 	method   string
 	platform bool
+	allowed  []string
 }
 
 // newSBXRig wires the real gateway and token store on loopback to a fake
@@ -90,6 +96,7 @@ type sbxRig struct {
 func newSBXRig(t *testing.T) *sbxRig {
 	t.Helper()
 	cfgDir := cbGatewayInit(t)
+	isolateOperator(t)
 	withInteractiveStdin(t, true)
 	require.NoError(t, registry.InitFromConfig(context.Background(), llmcontext.DefaultLookup))
 
@@ -120,6 +127,16 @@ func newSBXRig(t *testing.T) *sbxRig {
 		},
 		policy:   func() *config.GitHubAppMintPolicy { return r.policy },
 		platform: func() bool { return r.platform },
+		allow: func(_ context.Context, repo string) error {
+			r.allowed = append(r.allowed, repo)
+			if r.policy == nil {
+				r.policy = &config.GitHubAppMintPolicy{}
+			}
+			if !slices.Contains(r.policy.AllowRepos, repo) {
+				r.policy.AllowRepos = append(r.policy.AllowRepos, repo)
+			}
+			return nil
+		},
 		issue: func(_ context.Context, repo, approval string) (string, string, error) {
 			return issueSBXToken(lookup, "my-sandbox", repo, approval)
 		},
@@ -352,15 +369,17 @@ func TestSetupSBXFailuresSayOneThingToDo(t *testing.T) {
 		{"approval declined", func(_ *testing.T, r *sbxRig) {
 			r.s.approve = func(context.Context, string) (string, error) { return "", NewSecurityBlock("no") }
 		}, "!!  The GitHub pass was not given because it was not approved.\nNext: keylatch setup sbx my-sandbox\n"},
-		{"a number that is not shown", func(_ *testing.T, r *sbxRig) { r.answer("7\n") },
-			"!!  That is not one of the numbers shown.\nNext: keylatch setup sbx my-sandbox\n"},
+		{"no repository chosen", func(_ *testing.T, r *sbxRig) { r.answer(strings.Repeat("7\n", 12)) },
+			"!!  No repository was chosen.\nNext: keylatch setup sbx my-sandbox\n"},
 		{"no answer", func(_ *testing.T, r *sbxRig) { r.answer("") },
 			"!!  Setup needs an answer and there is no terminal to ask."},
 		{"sbx refuses the secret", func(t *testing.T, r *sbxRig) {
 			require.NoError(t, os.WriteFile(filepath.Join(r.state, "set-fails"), nil, 0o600))
 		}, "!!  The GitHub pass could not be put in place, so it was removed.\nNext: keylatch setup sbx my-sandbox\n"},
-		{"policy does not list the repository", func(_ *testing.T, r *sbxRig) { r.policy.AllowRepos = []string{"octo/tools"} },
-			"!!  The GitHub pass could not be put in place, so it was removed.\n"},
+		{"the change to the gateway policy is declined", func(_ *testing.T, r *sbxRig) {
+			r.policy.AllowRepos = []string{"octo/tools"}
+			r.s.allow = func(context.Context, string) error { return onboarding.ErrSbxNotApproved }
+		}, "!!  The GitHub pass was not given because it was not approved.\nNext: keylatch setup sbx my-sandbox\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -498,12 +517,13 @@ func TestSetupSBXNeedsATerminalAndAValidName(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestSetupSBXScreenAsksOnlyAboutTheChoice(t *testing.T) {
+func TestSetupSBXScreenReadsALineAndNeverASecret(t *testing.T) {
 	s := &sbxScreen{out: &bytes.Buffer{}, in: bufio.NewReader(strings.NewReader("x\n"))}
 	_, err := s.Secret(context.Background(), "?")
 	assert.ErrorIs(t, err, onboarding.ErrInputRequired)
-	_, err = s.Ask(context.Background(), "", []string{"a", "b"})
-	assert.ErrorIs(t, err, onboarding.ErrSbxChoiceInvalid)
+	got, err := s.Ask(context.Background(), "Choose: ", nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "x", got)
 }
 
 func TestSBXCredentialIsHiddenAndTakesOneFolder(t *testing.T) {
@@ -521,7 +541,7 @@ func sbxGatewayListenSet(t *testing.T, addr string) {
 	t.Cleanup(func() { sbxGatewayListen = prev })
 }
 
-const needsHuman = "!!  The gateway's mint_policy does not accept a pass approved at a terminal alone: add \"human\" to its callers, then run this again.\nNext: keylatch gateway status\n"
+const needsHuman = "!!  The gateway's mint_policy does not accept a pass approved at a terminal alone: add \"human\" to its callers, then run this again.\n"
 
 // Who may mint is checked before the person is asked anything, and again with
 // the way they approved.
@@ -530,7 +550,7 @@ func TestSetupSBXSaysWhatToChangeBeforeAskingForApproval(t *testing.T) {
 		"no platform confirmation and the default callers": func(r *sbxRig) { r.platform = false },
 		"the defaults spelled out":                         func(r *sbxRig) { r.policy.Callers = []string{"service", "host"} },
 		"callers without human":                            func(r *sbxRig) { r.policy.Callers = []string{"service"} },
-		"no policy":                                        func(r *sbxRig) { r.policy = nil },
+		"no policy and no platform confirmation":           func(r *sbxRig) { r.policy, r.platform = nil, false },
 	}
 	for name, arrange := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -540,6 +560,9 @@ func TestSetupSBXSaysWhatToChangeBeforeAskingForApproval(t *testing.T) {
 			err := r.s.run(context.Background())
 			assert.Equal(t, exitcode.OperationFailed, githubExit(err))
 			assert.Contains(t, r.out.String(), needsHuman)
+			assert.Contains(t, r.out.String(), "Next: keylatch gateway status\n")
+			assert.Contains(t, r.out.String(), "gateway apply -f gateway.json", "the exact change is shown")
+			assert.Contains(t, r.out.String(), `.mint_policy.callers to ["service", "host", "human"]`)
 			assert.NotContains(t, r.out.String(), "1 of 2", "nothing was asked")
 			assert.Empty(t, r.asked)
 			assert.Empty(t, r.activeTokens(t))
@@ -578,4 +601,161 @@ func TestSetupSBXProofNeedsTheCredentialEvenForAPublicRepository(t *testing.T) {
 	err := r.s.run(context.Background())
 	assert.NotNil(t, err)
 	assert.NotContains(t, r.out.String(), "Finished.")
+}
+
+func TestSetupSBXAddsTheRepositoryToTheGatewayPolicyOnItsOwn(t *testing.T) {
+	r := newSBXRig(t)
+	r.connectGitHub(t)
+	r.policy.AllowRepos = []string{"octo/tools"}
+	require.NoError(t, r.s.run(context.Background()))
+	assert.Equal(t, []string{"octo/app"}, r.allowed)
+	assert.Contains(t, r.out.String(), "Finished.")
+}
+
+func TestSetupSBXSaysWhyThePolicyStillRefuses(t *testing.T) {
+	r := newSBXRig(t)
+	r.connectGitHub(t)
+	r.policy.DenyOwners = []string{"octo"}
+	err := r.s.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+	assert.Contains(t, r.out.String(), `Why: mint denied by policy: owner "octo" is on the deny list`)
+	assert.Contains(t, r.out.String(), "Next: keylatch gateway status\n")
+	assert.Empty(t, r.asked)
+	assert.Empty(t, r.activeTokens(t))
+}
+
+func TestSetupSBXRepositoryQuestionAsksAgainAndNarrowsALongList(t *testing.T) {
+	var many []string
+	for i := range 25 {
+		many = append(many, fmt.Sprintf("octo/service-%02d", i))
+	}
+	many = append(many, "octo/website")
+	out := &bytes.Buffer{}
+	s := &sbxSetup{out: out}
+	screen := func(in string) onboarding.Asker {
+		return &sbxScreen{out: out, in: bufio.NewReader(strings.NewReader(in))}
+	}
+
+	// Too many to print: nothing is listed until the person types part of a name.
+	got, err := s.chooseRepository(context.Background(), screen("zzz\nsite\n1\n"), many)
+	require.NoError(t, err)
+	assert.Equal(t, "octo/website", got)
+	assert.Contains(t, out.String(), "26 repositories. Type part of the name: ")
+	assert.Contains(t, out.String(), `No repository matches "zzz".`)
+	assert.NotContains(t, out.String(), "service-03")
+
+	// A long match list asks for more of the name; an exact name is taken at once.
+	out.Reset()
+	got, err = s.chooseRepository(context.Background(), screen("serv\nOCTO/service-07\n"), many)
+	require.NoError(t, err)
+	assert.Equal(t, "octo/service-07", got)
+	assert.Contains(t, out.String(), "25 repositories match. Type more of the name.")
+
+	// A wrong number on a short list asks again; the end of input ends the question.
+	out.Reset()
+	got, err = s.chooseRepository(context.Background(), screen("9\n2\n"), []string{"octo/a", "octo/b"})
+	require.NoError(t, err)
+	assert.Equal(t, "octo/b", got)
+	_, err = s.chooseRepository(context.Background(), screen(""), many)
+	assert.ErrorIs(t, err, onboarding.ErrInputRequired)
+}
+
+func TestSetupSBXSaysSoWhenTheSandboxHasNoCurl(t *testing.T) {
+	r := newSBXRig(t)
+	r.connectGitHub(t)
+	require.NoError(t, os.WriteFile(filepath.Join(r.state, "no-curl"), nil, 0o600))
+	err := r.s.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+	assert.Contains(t, r.out.String(), "Saved, not tested yet.\n  !!  The sandbox has no curl command, so the pass could not be tested. Install curl in the sandbox, then run this again.")
+}
+
+func TestSetupSBXWindowsMessageDoesNotPointToDoctor(t *testing.T) {
+	assert.Equal(t, "keylatch setup", onboarding.ErrSbxUnsupported.Next)
+	assert.NotContains(t, onboarding.ErrSbxUnsupported.Message, "yet.\n")
+}
+
+// isolateOperator points the operator's home, which keylatch reads from the
+// user database and not from $HOME, at a temporary directory, and makes any
+// systemctl call fail the test, so no test touches the real configuration or
+// service.
+func isolateOperator(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	prev := operatorHome
+	operatorHome = func() (string, error) { return home, nil }
+	t.Cleanup(func() { operatorHome = prev })
+	prevCtl := systemctlRunFunc
+	systemctlRunFunc = func(args ...string) ([]byte, error) {
+		t.Errorf("systemctl %v was called", args)
+		return nil, errors.New("no systemctl in tests")
+	}
+	t.Cleanup(func() { systemctlRunFunc = prevCtl })
+}
+
+// The change setup makes to the gateway's policy is the one `gateway apply`
+// would show and ask about, and nothing is written without the approval.
+func seedGatewayPolicy(t *testing.T, withMint bool) {
+	t.Helper()
+	cbIsolate(t)
+	isolateOperator(t)
+	withInteractiveStdin(t, true)
+	cfg, path, err := operatorConfigForEdit()
+	require.NoError(t, err)
+	cfg.Connections = map[string]config.ConnectionPolicy{githubConnection: {Mint: &config.MintPolicy{GitHubApp: &config.GitHubAppMintPolicy{AllowRepos: []string{"octo/tools"}}}}}
+	if withMint {
+		require.NoError(t, storeGatewaySettings(&cfg, gatewaySettings{GitHubMint: githubConnection}))
+	}
+	require.NoError(t, config.Save(path, cfg))
+}
+
+func TestAllowRepoInPolicyShowsTheChangeAndAsksFirst(t *testing.T) {
+	seedGatewayPolicy(t, true)
+	seen := presencetest.Record(t)
+	var out bytes.Buffer
+	require.NoError(t, allowRepoInPolicy(context.Background(), &out, "octo/app"))
+
+	cfg, err := operatorConfig()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"octo/tools", "octo/app"}, githubAppMintPolicy(cfg, githubConnection).AllowRepos)
+	assert.Contains(t, out.String(), "The gateway does not allow octo/app yet. Keylatch will change it:")
+	require.Len(t, *seen, 1)
+	assert.Contains(t, (*seen)[0], "gateway.apply")
+	assert.Contains(t, (*seen)[0], "octo/app")
+
+	// Already allowed: no change and no question.
+	out.Reset()
+	require.NoError(t, allowRepoInPolicy(context.Background(), &out, "octo/app"))
+	assert.Empty(t, out.String())
+	assert.Len(t, *seen, 1)
+}
+
+func TestAllowRepoInPolicyTurnsOnTheMintConnectionAndCreatesThePolicy(t *testing.T) {
+	cbIsolate(t)
+	isolateOperator(t)
+	withInteractiveStdin(t, true)
+	presencetest.Approve(t)
+	require.NoError(t, allowRepoInPolicy(context.Background(), io.Discard, "octo/app"))
+	cfg, err := operatorConfig()
+	require.NoError(t, err)
+	assert.Equal(t, githubConnection, settingsFromConfig(cfg).GitHubMint)
+	p := githubAppMintPolicy(cfg, githubConnection)
+	require.NotNil(t, p)
+	assert.Equal(t, []string{"octo/app"}, p.AllowRepos)
+	assert.Empty(t, p.Callers, "the default callers stay")
+}
+
+func TestAllowRepoInPolicyChangesNothingWithoutApproval(t *testing.T) {
+	seedGatewayPolicy(t, true)
+	presencetest.Decline(t)
+	err := allowRepoInPolicy(context.Background(), io.Discard, "octo/app")
+	assert.ErrorIs(t, err, onboarding.ErrSbxNotApproved)
+	cfg, _ := operatorConfig()
+	assert.Equal(t, []string{"octo/tools"}, githubAppMintPolicy(cfg, githubConnection).AllowRepos)
+
+	t.Setenv("CLAUDECODE", "1")
+	presencetest.Approve(t)
+	err = allowRepoInPolicy(context.Background(), io.Discard, "octo/app")
+	assert.ErrorIs(t, err, onboarding.ErrSbxNotApproved, "an agent session is refused")
+	cfg, _ = operatorConfig()
+	assert.Equal(t, []string{"octo/tools"}, githubAppMintPolicy(cfg, githubConnection).AllowRepos)
 }

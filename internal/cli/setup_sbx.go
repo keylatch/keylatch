@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,7 +28,6 @@ import (
 	"github.com/keylatch/keylatch/internal/mintsession"
 	"github.com/keylatch/keylatch/internal/onboarding"
 	"github.com/keylatch/keylatch/internal/paths"
-	"github.com/keylatch/keylatch/internal/policy/mint"
 	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/sbxhelper"
 )
@@ -122,6 +120,7 @@ func runSetupSBX(c *cobra.Command, args []string) error {
 		sbx:      runSBX,
 		approve:  approveSBXPass,
 		policy:   sbxMintPolicy,
+		allow:    func(ctx context.Context, repo string) error { return allowRepoInPolicy(ctx, out, repo) },
 		platform: presence.PlatformAvailable,
 		issue: func(_ context.Context, repo, approval string) (string, string, error) {
 			return issueSBXToken(env, name, repo, approval)
@@ -148,6 +147,8 @@ type sbxSetup struct {
 	approve func(ctx context.Context, summary string) (method string, err error)
 	// policy is the gateway's GitHub mint policy, nil when it has none.
 	policy func() *config.GitHubAppMintPolicy
+	// allow makes that policy list repo, asking for approval of the change.
+	allow func(ctx context.Context, repo string) error
 	// platform reports that an approval can be backed by the platform's own
 	// confirmation (polkit, Touch ID, Windows Hello).
 	platform func() bool
@@ -167,19 +168,17 @@ type sbxSetup struct {
 }
 
 // sbxScreen prints the progress lines and reads the answers. The engine's own
-// failure is held back so the closing text can come first.
+// failure is printed by the caller, so the closing text can come first.
 type sbxScreen struct {
-	out     io.Writer
-	in      *bufio.Reader
-	reach   string
-	failure string
+	out   io.Writer
+	in    *bufio.Reader
+	reach string
 }
 
 func (s *sbxScreen) Progress(m onboarding.Mark, line string) {
 	switch {
 	case m == onboarding.MarkWorking || line == "":
 	case m == onboarding.MarkFailed:
-		s.failure = line
 	case line == sbxReachLine:
 		fmt.Fprintf(s.out, "  %s  The sandbox can reach %s\n", m, s.reach)
 	default:
@@ -187,30 +186,14 @@ func (s *sbxScreen) Progress(m onboarding.Mark, line string) {
 	}
 }
 
-// Ask lists the choices and reads the number picked, or prints the prompt and
-// reads a line.
-func (s *sbxScreen) Ask(_ context.Context, prompt string, choices []string) (string, error) {
-	for i, c := range choices {
-		fmt.Fprintf(s.out, "  %d) %s\n", i+1, c)
-	}
-	if len(choices) > 0 {
-		fmt.Fprint(s.out, "Choose: ")
-	} else {
-		fmt.Fprint(s.out, prompt)
-	}
+// Ask prints the prompt and reads one line.
+func (s *sbxScreen) Ask(_ context.Context, prompt string, _ []string) (string, error) {
+	fmt.Fprint(s.out, prompt)
 	line, err := s.in.ReadString('\n')
 	if err != nil && line == "" {
 		return "", onboarding.ErrInputRequired
 	}
-	answer := strings.TrimSpace(line)
-	if len(choices) == 0 {
-		return answer, nil
-	}
-	n, err := strconv.Atoi(answer)
-	if err != nil || n < 1 || n > len(choices) {
-		return "", onboarding.ErrSbxChoiceInvalid
-	}
-	return choices[n-1], nil
+	return strings.TrimSpace(line), nil
 }
 
 func (s *sbxScreen) Secret(context.Context, string) (string, error) {
@@ -249,7 +232,14 @@ func (s *sbxSetup) finish(out onboarding.Outcome) error {
 		fmt.Fprint(s.out, "Saved, not tested yet.\n")
 	}
 	next := strings.ReplaceAll(out.Failed.Next, "<sandbox>", s.name)
-	fmt.Fprintf(s.out, "  %s  %s\nNext: %s\n", onboarding.MarkFailed, out.Failed.Message, next)
+	fmt.Fprintf(s.out, "  %s  %s\n", onboarding.MarkFailed, out.Failed.Message)
+	switch {
+	case errors.Is(out.Failed, onboarding.ErrSbxCallers):
+		fmt.Fprint(s.out, s.callersChange())
+	case errors.Is(out.Failed, onboarding.ErrSbxPolicy) && out.Failed.Cause != nil:
+		fmt.Fprintf(s.out, "Why: %s\n", terminalSafe(out.Failed.Cause.Error()))
+	}
+	fmt.Fprintf(s.out, "Next: %s\n", next)
 	code := exitcode.OperationFailed
 	if errors.Is(out.Failed, onboarding.ErrCancelled) {
 		code = exitcode.UserError
@@ -366,14 +356,14 @@ func (s *sbxSetup) repositories(ctx context.Context) ([]string, error) {
 // givePass is the two questions: which repository, and whether to allow it.
 // It then makes the gateway token, writes the helper and registers it. Whatever
 // it made is undone when a later step fails.
-func (s *sbxSetup) givePass(ctx context.Context, a onboarding.Asker) error {
+func (s *sbxSetup) givePass(ctx context.Context, asker onboarding.Asker) error {
 	// Only a missing or stale pass is repaired here; any other failure of the
 	// check belongs to the person.
 	if s.lastErr != nil && !errors.Is(s.lastErr, onboarding.ErrSbxPassMissing) {
 		return s.lastErr
 	}
 	// Say what to change before the person is asked anything.
-	if !mint.AcceptsApprovedHuman(s.policy(), s.platform()) {
+	if !s.canMint(s.platform()) {
 		return onboarding.ErrSbxCallers
 	}
 	repos, err := s.repositories(ctx)
@@ -384,8 +374,11 @@ func (s *sbxSetup) givePass(ctx context.Context, a onboarding.Asker) error {
 		return onboarding.ErrGitHubNoRepos
 	}
 	fmt.Fprint(s.out, "\n1 of 2  Which repository may it use?\n")
-	repo, err := a.Ask(ctx, "", repos)
+	repo, err := s.chooseRepository(ctx, asker, repos)
 	if err != nil {
+		return err
+	}
+	if err := s.ensureAllowed(ctx, repo); err != nil {
 		return err
 	}
 	fmt.Fprintf(s.out, "\n2 of 2  Keylatch will give Docker Sandboxes a GitHub pass for %s only.\n"+
@@ -397,7 +390,7 @@ func (s *sbxSetup) givePass(ctx context.Context, a onboarding.Asker) error {
 		return onboarding.ErrSbxNotApproved.With(err)
 	}
 	// An approval at the terminal alone is accepted only if the policy says so.
-	if !mint.AcceptsApprovedHuman(s.policy(), strings.HasPrefix(method, "tty+")) {
+	if !s.canMint(strings.HasPrefix(method, "tty+")) {
 		return onboarding.ErrSbxCallers
 	}
 
@@ -444,6 +437,10 @@ func (s *sbxSetup) reach(ctx context.Context) error {
 	s.screen.reach = grant.Repository
 	url := "https://github.com/" + grant.Repository + ".git/info/refs?service=git-receive-pack"
 	status, err := s.sbx(ctx, sbxSlow, "exec", s.name, "--", "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", url)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 127 {
+		return onboarding.ErrSbxNoCurl
+	}
 	if err != nil || strings.TrimSpace(status) != "200" {
 		return onboarding.ErrSbxNotReached.With(err)
 	}

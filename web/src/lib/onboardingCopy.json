@@ -454,12 +454,17 @@
     },
     {
       "code": "sbx_choice_invalid",
-      "message": "That is not one of the numbers shown.",
+      "message": "No repository was chosen.",
       "next": "keylatch setup sbx <sandbox>"
     },
     {
       "code": "sbx_missing",
       "message": "Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_no_curl",
+      "message": "The sandbox has no curl command, so the pass could not be tested. Install curl in the sandbox, then run this again.",
       "next": "keylatch setup sbx <sandbox>"
     },
     {
@@ -494,8 +499,8 @@
     },
     {
       "code": "sbx_unsupported",
-      "message": "Connecting a sandbox is not available on Windows yet.",
-      "next": "keylatch doctor"
+      "message": "Connecting a sandbox works on Linux and macOS; this computer is not supported yet.",
+      "next": "keylatch setup"
     },
     {
       "code": "setup_flag",
