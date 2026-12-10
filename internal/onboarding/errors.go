@@ -136,6 +136,16 @@ var (
 	ErrVMCertificate       = newError("vm_certificate", "{name} does not trust the Keylatch certificate.", "keylatch setup vm <destination>")
 	ErrVMRepository        = newError("vm_repository", "{name} cannot use {repository}.", "keylatch setup vm <destination>")
 	ErrVMServiceFailed     = newError("vm_service_failed", "The background connection to {name} could not be started.", "keylatch setup vm <destination>")
+	ErrSbxMissing          = newError("sbx_missing", "Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again.", "keylatch setup sbx <sandbox>")
+	ErrSbxNotFound         = newError("sbx_sandbox_not_found", "There is no sandbox with that name.", "keylatch setup sbx <sandbox>")
+	ErrSbxUnsupported      = newError("sbx_unsupported", "Connecting a sandbox is not available on Windows yet.", "keylatch doctor")
+	ErrSbxChoiceInvalid    = newError("sbx_choice_invalid", "That is not one of the numbers shown.", "keylatch setup sbx <sandbox>")
+	ErrSbxNotApproved      = newError("sbx_not_approved", "The GitHub pass was not given because it was not approved.", "keylatch setup sbx <sandbox>")
+	ErrSbxCallers          = newError("sbx_callers", "The gateway's mint_policy does not accept a pass approved at a terminal alone: add \"human\" to its callers, then run this again.", "keylatch gateway status")
+	ErrSbxPassMissing      = newError("sbx_pass_missing", "The sandbox has no working GitHub pass.", "keylatch setup sbx <sandbox>")
+	ErrSbxPolicy           = newError("sbx_policy", "The gateway's GitHub policy does not let this repository get a pass.", "keylatch gateway status")
+	ErrSbxRegisterFailed   = newError("sbx_register_failed", "The GitHub pass could not be put in place, so it was removed.", "keylatch setup sbx <sandbox>")
+	ErrSbxNotReached       = newError("sbx_not_reached", "The sandbox could not reach the repository with the pass.", "keylatch setup sbx <sandbox>")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -159,6 +169,8 @@ func Catalogue() []*NextStepError {
 		ErrVMKeyRefused, ErrVMInstallFailed, ErrVMNoPort, ErrVMChoice, ErrVMNotApproved, ErrVMNotSetUp,
 		ErrVMListenerDown, ErrVMTunnelDown, ErrVMNoReach, ErrVMTokenRejected, ErrVMCertificate,
 		ErrVMRepository, ErrVMServiceFailed,
+		ErrSbxMissing, ErrSbxNotFound, ErrSbxUnsupported, ErrSbxChoiceInvalid, ErrSbxNotApproved,
+		ErrSbxPassMissing, ErrSbxCallers, ErrSbxPolicy, ErrSbxRegisterFailed, ErrSbxNotReached,
 	}
 	out := make([]*NextStepError, len(all))
 	for i, e := range all {

@@ -21,14 +21,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The command surface is fixed: ten commands and help, five hidden plumbing
-// commands, 63 visible commands in all. The numbers are pinned on purpose: a
+// The command surface is fixed: ten commands and help, six hidden plumbing
+// commands, 64 visible commands in all. The numbers are pinned on purpose: a
 // new command has to be argued for, not slipped in.
-const visibleCommandTotal = 63
+const visibleCommandTotal = 64
 
 var topLevelCommands = []string{"audit", "broker", "config", "connection", "doctor", "gateway", "help", "policy", "run", "setup", "ui"}
 
-var hiddenTopLevel = []string{"docker-credential", "git-credential", "guard", "health", "mcp"}
+var hiddenTopLevel = []string{"docker-credential", "git-credential", "guard", "health", "mcp", "sbx-credential"}
 
 var hiddenChildren = []string{"guard hook", "guard scan", "mcp proxy"}
 
@@ -46,13 +46,13 @@ var visiblePaths = []string{
 	"gateway status", "gateway token", "gateway token create", "gateway token list",
 	"gateway token revoke", "gateway up", "help", "policy", "policy allow", "policy approvals",
 	"policy check", "policy deny", "policy explain", "policy list", "run", "setup", "setup agent",
-	"setup broker", "setup ci", "setup github", "setup vault", "setup vm", "ui",
+	"setup broker", "setup ci", "setup github", "setup sbx", "setup vault", "setup vm", "ui",
 }
 
 // hiddenPaths is every hidden command path at every level, exactly.
 var hiddenPaths = []string{
 	"docker-credential", "git-credential", "guard", "guard hook", "guard scan", "health", "mcp",
-	"mcp proxy",
+	"mcp proxy", "sbx-credential",
 }
 
 // oldCommands are the command paths the consolidation removed or renamed. None

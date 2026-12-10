@@ -1188,6 +1188,12 @@
       ]
     },
     {
+      "path": "keylatch sbx-credential",
+      "hidden": true,
+      "test": "",
+      "flags": []
+    },
+    {
       "path": "keylatch setup",
       "hidden": false,
       "test": "internal/cli:TestSetupAgents_NonInteractive",
@@ -1385,6 +1391,12 @@
           "test": "internal/cli:TestSetupAgents_NonInteractive"
         }
       ]
+    },
+    {
+      "path": "keylatch setup sbx",
+      "hidden": false,
+      "test": "internal/cli:TestSetupSBXGivesOneRepositoryAndProvesIt",
+      "flags": []
     },
     {
       "path": "keylatch setup vault",

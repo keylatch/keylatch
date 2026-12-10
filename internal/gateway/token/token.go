@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +64,10 @@ var (
 	ErrHardwareApprovalUnsupported = errors.New("token: hardware approval claims are not supported")
 	// ErrNotRenewable means the token was not created renewable, or limits uses.
 	ErrNotRenewable = errors.New("token: not renewable")
+	// ErrRepositoryLimit means a token's repository limit and its capability
+	// disagree: a limit without the limited capability, or the capability
+	// without a limit.
+	ErrRepositoryLimit = errors.New("token: repository limit and capability do not match")
 )
 
 const (
@@ -73,6 +78,13 @@ const (
 	// MaxRenewWindow bounds how long a renewable token may keep sliding, from
 	// its issue.
 	MaxRenewWindow = 365 * 24 * time.Hour
+	// MaxRepositories bounds how many repositories one token may be limited to.
+	MaxRepositories = 16
+	// MintRepositoryCapability is the only capability a repository-limited
+	// token carries, and the only one it can exercise. It differs from every
+	// capability a release without repository limits knows, so such a release
+	// refuses the token instead of reading it as unlimited.
+	MintRepositoryCapability = "github.mint.repository"
 )
 
 var (
@@ -132,7 +144,20 @@ type Token struct {
 	// RevokeAt is when a renewed token stops working (the overlap with its
 	// successor ends). Verify refuses it from then on.
 	RevokeAt *time.Time `json:"revoke_at,omitempty"`
+	// Repositories, from the signed claims, are the only repositories
+	// ("owner/name") the token may mint for. The record repeats them so its MAC
+	// covers them; empty means no limit.
+	Repositories []string `json:"repositories,omitempty"`
+	// Approval, from the signed claims, is how the person approved the token
+	// (the presence method, such as "tty" or "tty+polkit"); empty when it was
+	// not recorded. The record repeats it so its MAC covers it.
+	Approval string `json:"approval,omitempty"`
 }
+
+// PlatformApproved reports that the person approved the token with the
+// platform's own confirmation (polkit, Touch ID, Windows Hello) and not only
+// at a terminal, which a program that owns a terminal could also answer.
+func (t *Token) PlatformApproved() bool { return strings.HasPrefix(t.Approval, "tty+") }
 
 // TokenSpec carries parameters for Mint.
 type TokenSpec struct {
@@ -159,6 +184,14 @@ type TokenSpec struct {
 	// zero means not renewable. It is a signed claim, carried unchanged to
 	// every successor.
 	RenewUntil time.Time
+
+	// Repositories limits the token to minting for exactly these repositories.
+	// The limit is signed and carried unchanged to every successor. A limited
+	// token must carry MintRepositoryCapability and no other capability.
+	Repositories []string
+
+	// Approval records how the person approved the token; see Token.Approval.
+	Approval string
 }
 
 // ListOpts controls which tokens are returned by List.
@@ -180,6 +213,10 @@ type gatewayClaims struct {
 	Parent      string   `json:"parent,omitempty"`
 	// RenewUntil (unix seconds) is the end of the renewal window.
 	RenewUntil int64 `json:"renew_until,omitempty"`
+	// Repos limits the repositories the token may mint for.
+	Repos []string `json:"repos,omitempty"`
+	// Approval is how the person approved the token.
+	Approval string `json:"approval,omitempty"`
 
 	legacyApprovalClaims
 }
@@ -237,6 +274,13 @@ func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 		return "", nil, fmt.Errorf("token: %w", err)
 	}
 	spec.LLMSession = spec.LLMSession || spec.Caller == callerkind.Agent
+	repos, err := normalizeRepositories(spec.Repositories)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := checkRepositoryLimit(spec.Capabilities, repos); err != nil {
+		return "", nil, err
+	}
 
 	if spec.MaxUses > 0 && spec.StorePath == "" {
 		return "", nil, fmt.Errorf("token: MaxUses > 0 requires StorePath to be set for cross-process safety")
@@ -298,6 +342,8 @@ func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 		MaxUses:     spec.MaxUses,
 		Parent:      spec.Parent,
 		RenewUntil:  renewUntil,
+		Repos:       repos,
+		Approval:    spec.Approval,
 	}
 
 	jwtToken := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -322,6 +368,8 @@ func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 		CallerKind:    spec.Caller,
 		SavedTo:       spec.SavedTo,
 		RenewUntil:    renewUntilPtr,
+		Repositories:  repos,
+		Approval:      spec.Approval,
 	}
 
 	// FD nonce hash.
@@ -370,6 +418,9 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 	if claims.present() {
 		return nil, ErrHardwareApprovalUnsupported
 	}
+	if err := checkRepositoryLimit(claims.Caps, claims.Repos); err != nil {
+		return nil, err
+	}
 
 	// The signed claims are the authority. The store record can only narrow
 	// what they grant (revoked, uses consumed) and must carry a valid MAC, so
@@ -379,7 +430,7 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 	if err != nil {
 		return nil, ErrTokenNotFound
 	}
-	if !recordMACValid(signingKey, rec) {
+	if !recordMACValid(signingKey, rec) || !slices.Equal(rec.Repositories, claims.Repos) || rec.Approval != claims.Approval {
 		return nil, ErrStoreTampered
 	}
 	if rec.Revoked || (rec.RevokeAt != nil && !time.Now().Before(*rec.RevokeAt)) {
@@ -442,6 +493,8 @@ func tokenFromClaims(c *gatewayClaims, rec *Token, storePath string) *Token {
 		LLMSession:   c.LLMSession || c.CallerKind == string(callerkind.Agent),
 		CallerKind:   callerkind.Kind(c.CallerKind),
 		FDNonceHash:  rec.FDNonceHash,
+		Repositories: slices.Clone(c.Repos),
+		Approval:     c.Approval,
 	}
 	if c.IssuedAt != nil {
 		t.IssuedAt = c.IssuedAt.UTC()
@@ -694,7 +747,14 @@ func IsReadClassCap(cap string) bool {
 
 // HasCapability checks whether token t has the given capability.
 // Supports wildcard matching: "provider.*" matches "provider.<anything>".
+//
+// A repository-limited token has exactly one capability,
+// MintRepositoryCapability, and holds no other whatever it is asked for, so a
+// route that does not apply the limit never accepts it.
 func HasCapability(t *Token, cap string) bool {
+	if len(t.Repositories) > 0 {
+		return cap == MintRepositoryCapability
+	}
 	for _, c := range t.Capabilities {
 		if c == cap {
 			return true
@@ -731,4 +791,38 @@ func countTokenLogLines(path string) (int, error) {
 		}
 	}
 	return n, sc.Err()
+}
+
+// normalizeRepositories returns repos sorted and without duplicates. Each
+// must be "owner/name"; the gateway's policy checks them again before use.
+func normalizeRepositories(repos []string) ([]string, error) {
+	if len(repos) == 0 {
+		return nil, nil
+	}
+	if len(repos) > MaxRepositories {
+		return nil, fmt.Errorf("%w: at most %d repositories", ErrRepositoryLimit, MaxRepositories)
+	}
+	out := slices.Clone(repos)
+	slices.Sort(out)
+	out = slices.Compact(out)
+	for _, r := range out {
+		owner, name, ok := strings.Cut(r, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") || strings.IndexFunc(r, unicode.IsSpace) >= 0 {
+			return nil, fmt.Errorf("%w: %q is not owner/name", ErrRepositoryLimit, r)
+		}
+	}
+	return out, nil
+}
+
+// checkRepositoryLimit holds a token to one of two shapes: no limit and no
+// MintRepositoryCapability, or a limit and nothing but that capability.
+func checkRepositoryLimit(caps, repos []string) error {
+	limited := slices.Contains(caps, MintRepositoryCapability)
+	switch {
+	case len(repos) == 0 && !limited:
+		return nil
+	case len(repos) > 0 && len(caps) == 1 && limited:
+		return nil
+	}
+	return ErrRepositoryLimit
 }

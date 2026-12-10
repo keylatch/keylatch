@@ -28,7 +28,7 @@ surface="${surface:-$root/release-checks/surface.json}"
 [[ -f "$surface" ]] || { echo "error: $surface does not exist; run KEYLATCH_UPDATE_SURFACE=1 go test ./internal/cli -run TestReleaseSurface" >&2; exit 1; }
 
 # Hidden commands the release build may carry: helpers other programs call.
-ALLOWED_HIDDEN=("keylatch git-credential" "keylatch docker-credential" "keylatch health" "keylatch guard" "keylatch mcp")
+ALLOWED_HIDDEN=("keylatch git-credential" "keylatch docker-credential" "keylatch health" "keylatch guard" "keylatch mcp" "keylatch sbx-credential")
 
 # Removed items a document must not mention (ERE). A line that says the item is
 # not in this release, or is experimental, is a statement about the removal.

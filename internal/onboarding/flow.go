@@ -31,6 +31,10 @@ const PathGitHub Path = "github"
 // install path and is not in Paths.
 const PathVM Path = "vm"
 
+// PathSBX names the plan of giving a Docker Sandbox a GitHub pass. It is not
+// an install path and is not in Paths.
+const PathSBX Path = "sbx"
+
 // Paths returns the install paths.
 func Paths() []Path { return []Path{PathCLI, PathDocker, PathDesktop} }
 
