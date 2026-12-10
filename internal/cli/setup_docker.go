@@ -51,6 +51,7 @@ func dockerStack(runner dockersetup.Runner) (*dockersetup.Stack, error) {
 		Docker:     runner,
 		DockerHost: os.Getenv("DOCKER_HOST"),
 		RuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
+		HomeDir:    homeDir(),
 	}
 	return st, adjustDockerStack(st)
 }
@@ -100,8 +101,8 @@ func runSetupDocker(c *cobra.Command, _ []string) error {
 			"  3. Give it the pass: the file %s in the Docker volume %q.\n"+
 			"The pass keeps working while it is used, for up to 30 days. It ends after an hour unused;\n"+
 			"run keylatch setup docker again to renew it.\n"+
-			"To remove all of this later, run:\n  %s\n",
-			st.Network(), st.Address(), st.PassFile(), st.PassVolume(), st.RemoveCommand())
+			"To remove all of this later, run these two commands:\n  %s\n  %s\n",
+			st.Network(), st.Address(), st.PassFile(), st.PassVolume(), st.RemoveCommands()[0], st.RemoveCommands()[1])
 		return nil
 	}
 	if res.State == onboarding.StateSaved {
@@ -320,8 +321,7 @@ func confirmTarget(ctx context.Context, a onboarding.Asker, st *dockersetup.Stac
 	if ans != "yes" {
 		return onboarding.ErrDockerSocket
 	}
-	st.ConfirmedHost = host
-	return nil
+	return st.Confirm(host)
 }
 
 // restoreTerminalOnInterrupt makes Ctrl-C at a hidden prompt leave the terminal
@@ -349,4 +349,9 @@ func restoreTerminalOnInterrupt() func() {
 		signal.Stop(ch)
 		close(done)
 	}
+}
+
+func homeDir() string {
+	h, _ := os.UserHomeDir()
+	return h
 }

@@ -12,8 +12,10 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +67,8 @@ type Stack struct {
 	// RuntimeDir is the person's XDG_RUNTIME_DIR, where their own Docker or
 	// Podman socket lives.
 	RuntimeDir string
+	// HomeDir is the person's home, where Docker Desktop and its kin put a socket.
+	HomeDir string
 	// ConfirmedHost is a Docker host the person has said to use.
 	ConfirmedHost string
 	// UID and Owner say who this user is and who owns a socket. Nil means the
@@ -187,7 +191,7 @@ func (s *Stack) Download(ctx context.Context) error {
 func (s *Stack) Vault(ctx context.Context) (string, error) {
 	data, err := s.copyOut(ctx, s.volume("secrets"), secretsDir, readyFile)
 	if err != nil {
-		if missing(err) {
+		if errors.Is(err, errNotThere) {
 			return "", onboarding.ErrDockerVaultLogin.With(err)
 		}
 		return "", onboarding.ErrCannotCheck.With(err)
@@ -300,7 +304,7 @@ func (s *Stack) Start(ctx context.Context) error {
 func (s *Stack) PassLive(ctx context.Context) error {
 	tok, err := s.readPass(ctx)
 	if err != nil {
-		if missing(err) {
+		if errors.Is(err, errNotThere) {
 			return onboarding.ErrDockerNoToken.With(err)
 		}
 		return onboarding.ErrCannotCheck.With(err)
@@ -401,7 +405,24 @@ func tokenRefused(status int, code string) bool {
 }
 
 func (s *Stack) composeCommand(args string) string {
-	return "docker compose --project-name " + s.Project + " --project-directory " + s.Dir + " --file " + filepath.Join(s.Dir, "compose.yaml") + " " + args
+	return "docker compose --project-name " + quoteArg(s.Project) + " --project-directory " + quoteArg(s.Dir) +
+		" --file " + quoteArg(filepath.Join(s.Dir, "compose.yaml")) + " " + args
+}
+
+// goos is the system the commands are written for. Tests change it.
+var goos = runtime.GOOS
+
+// quoteArg quotes a word for a person to paste: in single quotes, which a
+// POSIX shell and PowerShell both take literally, with a quote inside doubled
+// for PowerShell and closed and reopened for a POSIX shell.
+func quoteArg(a string) string {
+	if a != "" && strings.Trim(a, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:=@%+-") == "" {
+		return a
+	}
+	if goos == "windows" {
+		return "'" + strings.ReplaceAll(a, "'", "''") + "'"
+	}
+	return "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 }
 
 // startError is a failure to start with the command that shows the log.
@@ -434,12 +455,6 @@ func (s *Stack) tryError(status int, code string, cause error) error {
 		e.Next = s.composeCommand("logs " + service)
 	}
 	return e.With(cause)
-}
-
-// missing reports a docker error that says the file or the container is not there.
-func missing(err error) bool {
-	t := strings.ToLower(err.Error())
-	return strings.Contains(t, "could not find") || strings.Contains(t, "no such") || strings.Contains(t, "not found") || strings.Contains(t, "does not exist")
 }
 
 func (s *Stack) readPass(ctx context.Context) ([]byte, error) {
@@ -562,20 +577,34 @@ func (s *Stack) copyIn(ctx context.Context, volume, mount string, files []entry)
 	})
 }
 
-// copyOut reads one file from a volume.
+// errNotThere says the volume was read and the file is not in it. Any other
+// error means the volume could not be read.
+var errNotThere = errors.New("not in the volume")
+
+// copyOut reads one file from a volume. It copies the whole mount directory,
+// which always exists, so a file that is absent is told from a Docker that
+// failed by what came back, not by Docker's wording.
 func (s *Stack) copyOut(ctx context.Context, volume, mount, file string) ([]byte, error) {
 	var data []byte
 	err := s.withHolder(ctx, volume, mount, func(name string) error {
-		out, err := s.Docker.Output(ctx, nil, "cp", name+":"+mount+"/"+file, "-")
+		out, err := s.Docker.Output(ctx, nil, "cp", name+":"+mount+"/.", "-")
 		if err != nil {
 			return err
 		}
 		tr := tar.NewReader(bytes.NewReader(out))
-		if _, err := tr.Next(); err != nil {
-			return err
+		for {
+			h, err := tr.Next()
+			if err == io.EOF {
+				return errNotThere
+			}
+			if err != nil {
+				return err
+			}
+			if h.Typeflag == tar.TypeReg && strings.HasSuffix("/"+path.Clean(h.Name), "/"+file) {
+				data, err = io.ReadAll(io.LimitReader(tr, 1<<16))
+				return err
+			}
 		}
-		data, err = io.ReadAll(io.LimitReader(tr, 1<<16))
-		return err
 	})
 	return data, err
 }
@@ -644,19 +673,23 @@ func (s *Stack) Target(ctx context.Context) (string, error) {
 		if !filepath.IsAbs(path) {
 			return host, onboarding.ErrDockerRemote
 		}
-		if s.standardSocket(path) {
+		owner, err := s.socketOwner(path)
+		standard := s.standardSocket(path)
+		if err == nil && owner != 0 && owner != s.uid() {
+			return host, onboarding.ErrDockerSocketOwner
+		}
+		if standard {
 			return host, nil
 		}
-		owner, err := s.socketOwner(path)
-		if err != nil || (owner != 0 && owner != s.uid()) {
+		if err != nil {
 			return host, onboarding.ErrDockerSocketOwner.With(err)
 		}
-		if host != s.ConfirmedHost {
+		if !s.confirmed(host) {
 			return host, onboarding.ErrDockerSocket
 		}
 		return host, nil
 	case strings.HasPrefix(host, "npipe://"):
-		if host != s.ConfirmedHost {
+		if !standardPipes[host] && !s.confirmed(host) {
 			return host, onboarding.ErrDockerSocket
 		}
 		return host, nil
@@ -671,12 +704,49 @@ func (s *Stack) standardSocket(path string) bool {
 	if d := s.RuntimeDir; d != "" && filepath.IsAbs(d) {
 		known = append(known, filepath.Join(d, "docker.sock"), filepath.Join(d, "podman", "podman.sock"))
 	}
+	// The sockets of Docker Desktop, Colima, OrbStack and Rancher Desktop sit in
+	// the person's own home.
+	if h := s.HomeDir; h != "" && filepath.IsAbs(h) {
+		known = append(known, filepath.Join(h, ".docker", "run", "docker.sock"), filepath.Join(h, ".orbstack", "run", "docker.sock"),
+			filepath.Join(h, ".rd", "docker.sock"), filepath.Join(h, "Library", "Containers", "com.docker.docker", "Data", "docker.raw.sock"))
+		if m, _ := filepath.Match(filepath.Join(h, ".colima", "*", "docker.sock"), path); m {
+			return true
+		}
+	}
 	for _, k := range known {
 		if path == k {
 			return true
 		}
 	}
 	return false
+}
+
+// standardPipes are the named pipes Docker Desktop on Windows listens on.
+var standardPipes = map[string]bool{
+	"npipe:////./pipe/docker_engine":            true,
+	"npipe:////./pipe/dockerDesktopLinuxEngine": true,
+}
+
+// confirmedFile remembers a socket the person said to use. It sits in the
+// recipe folder, which only this user may write.
+const confirmedFile = "confirmed-host"
+
+func (s *Stack) confirmed(host string) bool {
+	if host != "" && host == s.ConfirmedHost {
+		return true
+	}
+	b, err := os.ReadFile(filepath.Join(s.Dir, confirmedFile))
+	return err == nil && strings.TrimSpace(string(b)) == host
+}
+
+// Confirm records that the person said to use this Docker host. A different
+// host asks again.
+func (s *Stack) Confirm(host string) error {
+	s.ConfirmedHost = host
+	if err := s.CheckFolder(); err != nil {
+		return err
+	}
+	return writeAtomic(s.Dir, confirmedFile, []byte(host+"\n"))
 }
 
 func (s *Stack) uid() int {
@@ -706,7 +776,8 @@ func ImageRef(version, digest string) string {
 	return ref
 }
 
-// RemoveCommand is what takes Keylatch out of Docker again.
-func (s *Stack) RemoveCommand() string {
-	return s.composeCommand("down --volumes") + " && docker volume rm " + s.volume("secrets") + " " + s.volume("tokens")
+// RemoveCommands are what take Keylatch out of Docker again, one command per
+// line, so none needs a shell operator.
+func (s *Stack) RemoveCommands() []string {
+	return []string{s.composeCommand("down --volumes"), "docker volume rm " + quoteArg(s.volume("secrets")) + " " + quoteArg(s.volume("tokens"))}
 }

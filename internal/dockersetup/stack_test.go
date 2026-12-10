@@ -337,7 +337,7 @@ func TestVaultReadsTheMarker(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	if _, err := newStack(t, f).Vault(context.Background()); !errors.Is(err, onboarding.ErrDockerVaultLogin) {
+	if _, err := newStack(t, f).Vault(context.Background()); !errors.Is(err, onboarding.ErrCannotCheck) {
 		t.Fatal(err)
 	}
 }
@@ -388,7 +388,7 @@ func tryDocker(token, status string, probeErr error) *fakeDocker {
 		case args[0] == "cp" && args[2] == "-":
 			var b bytes.Buffer
 			w := tar.NewWriter(&b)
-			w.WriteHeader(&tar.Header{Name: "agent", Mode: 0o400, Size: int64(len(token))})
+			w.WriteHeader(&tar.Header{Name: "t/agent", Mode: 0o400, Size: int64(len(token))})
 			w.Write([]byte(token))
 			w.Close()
 			return b.Bytes(), nil
@@ -950,19 +950,47 @@ func TestAStartFailureNamesTheRealLogCommand(t *testing.T) {
 }
 
 func TestVaultSeparatesNotStoredFromCouldNotCheck(t *testing.T) {
-	for msg, want := range map[string]error{
-		"Could not find the file /secrets/ready in container x": onboarding.ErrDockerVaultLogin,
-		"Cannot connect to the Docker daemon":                   onboarding.ErrCannotCheck,
-	} {
-		f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+	notStored := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		if args[0] == "cp" {
+			return tarOf(t, "something-else", []byte("x")), nil
+		}
+		return nil, nil
+	}}
+	if _, err := newStack(t, notStored).Vault(context.Background()); !errors.Is(err, onboarding.ErrDockerVaultLogin) {
+		t.Errorf("a volume without the marker: %v", err)
+	}
+	// Whatever Docker says when it fails, even words that sound like a missing file.
+	for _, msg := range []string{"Could not find the file /secrets/ready in container x", "no such file or directory", "Cannot connect to the Docker daemon", ""} {
+		failed := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
 			if args[0] == "cp" {
 				return nil, &ExitError{Stderr: msg, Err: errors.New("exit 1")}
 			}
 			return nil, nil
 		}}
-		if _, err := newStack(t, f).Vault(context.Background()); !errors.Is(err, want) {
-			t.Errorf("%s: err = %v", msg, err)
+		if _, err := newStack(t, failed).Vault(context.Background()); !errors.Is(err, onboarding.ErrCannotCheck) {
+			t.Errorf("%q: err = %v", msg, err)
 		}
+	}
+	empty := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) {
+		if args[0] == "cp" {
+			return nil, nil
+		}
+		return nil, nil
+	}}
+	if _, err := newStack(t, empty).Vault(context.Background()); !errors.Is(err, onboarding.ErrDockerVaultLogin) {
+		t.Errorf("an empty volume: %v", err)
+	}
+}
+
+func TestAFirstRunIsNotStuckOnCannotCheck(t *testing.T) {
+	// A new volume: the directory is there and empty, so the pass and the login are "not stored", which the engine fixes.
+	f := &fakeDocker{on: func(args []string, _ []byte) ([]byte, error) { return nil, nil }}
+	s := tryStack(t, f)
+	if err := s.PassLive(context.Background()); !errors.Is(err, onboarding.ErrDockerNoToken) || errors.Is(err, onboarding.ErrCannotCheck) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(onboarding.ErrCannotCheck.Message, "docker info") {
+		t.Fatalf("cannot_check does not say how to find out what is wrong: %q", onboarding.ErrCannotCheck.Message)
 	}
 }
 
@@ -979,11 +1007,88 @@ func TestConnectedSeparatesNoConnectionFromCouldNotCheck(t *testing.T) {
 	}
 }
 
-func TestRemoveCommandNamesTheProjectAndBothVolumes(t *testing.T) {
-	c := newStack(t, &fakeDocker{}).RemoveCommand()
-	for _, want := range []string{"--project-name keylatch-test", "down --volumes", "docker volume rm keylatch-test-secrets keylatch-test-tokens"} {
-		if !strings.Contains(c, want) {
-			t.Errorf("missing %q in %s", want, c)
+func TestRemoveCommandsNeedNoShellOperator(t *testing.T) {
+	cmds := newStack(t, &fakeDocker{}).RemoveCommands()
+	if len(cmds) != 2 || !strings.Contains(cmds[0], "--project-name keylatch-test") || !strings.HasSuffix(cmds[0], "down --volumes") ||
+		cmds[1] != "docker volume rm keylatch-test-secrets keylatch-test-tokens" {
+		t.Fatalf("commands = %q", cmds)
+	}
+	for _, c := range cmds {
+		if strings.Contains(c, "&&") || strings.Contains(c, ";") {
+			t.Errorf("a shell operator in %s", c)
 		}
+	}
+}
+
+func TestPrintedCommandsAreQuotedForThePersonsShell(t *testing.T) {
+	defer func(g string) { goos = g }(goos)
+	s := newStack(t, &fakeDocker{})
+	s.Dir = "/home/me/My Stuff/it's/docker"
+	goos = "linux"
+	if c := s.composeCommand("logs keylatch"); !strings.Contains(c, `--project-directory '/home/me/My Stuff/it'\''s/docker'`) || !strings.Contains(c, `--file '/home/me/My Stuff/it'\''s/docker/compose.yaml'`) {
+		t.Errorf("posix: %s", c)
+	}
+	s.Dir = `C:\Users\Me Too\it's\docker`
+	goos = "windows"
+	if c := s.composeCommand("logs keylatch"); !strings.Contains(c, `--project-directory 'C:\Users\Me Too\it''s\docker'`) || strings.Contains(c, "&&") {
+		t.Errorf("windows: %s", c)
+	}
+	if quoteArg("plain-name_1.2:3") != "plain-name_1.2:3" || quoteArg("") != "''" {
+		t.Error("plain words are quoted, or empty is not")
+	}
+}
+
+func TestDesktopSocketsAreStandardButStillMustBeYours(t *testing.T) {
+	for _, host := range []string{
+		"unix:///Users/me/.docker/run/docker.sock", "unix:///Users/me/.colima/default/docker.sock", "unix:///Users/me/.colima/work/docker.sock",
+		"unix:///Users/me/.orbstack/run/docker.sock", "unix:///Users/me/.rd/docker.sock",
+		"npipe:////./pipe/dockerDesktopLinuxEngine", "npipe:////./pipe/docker_engine",
+	} {
+		s := targetStack(t, host)
+		s.HomeDir = "/Users/me"
+		if _, err := s.Target(context.Background()); err != nil {
+			t.Errorf("%s asked a question: %v", host, err)
+		}
+	}
+	s := targetStack(t, "unix:///Users/me/.docker/run/docker.sock")
+	s.HomeDir = "/Users/me"
+	s.Owner = func(string) (int, error) { return 501, nil }
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
+		t.Errorf("a standard socket of someone else was accepted: %v", err)
+	}
+	s = targetStack(t, "unix:///Users/other/.docker/run/docker.sock")
+	s.HomeDir = "/Users/me"
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+		t.Errorf("another user's home was standard: %v", err)
+	}
+}
+
+func TestAConfirmedSocketIsRememberedUntilItChanges(t *testing.T) {
+	s := targetStack(t, "unix:///home/me/odd.sock")
+	if _, err := s.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+		t.Fatal(err)
+	}
+	if err := s.Confirm("unix:///home/me/odd.sock"); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(s.Dir, confirmedFile))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("the answer is stored loosely: %v %v", fi, err)
+	}
+	again := targetStack(t, "unix:///home/me/odd.sock")
+	again.Dir = s.Dir
+	if _, err := again.Target(context.Background()); err != nil {
+		t.Fatalf("a remembered answer asked again: %v", err)
+	}
+	other := targetStack(t, "unix:///home/me/other.sock")
+	other.Dir = s.Dir
+	if _, err := other.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocket) {
+		t.Fatalf("a changed socket did not ask again: %v", err)
+	}
+	someone := targetStack(t, "unix:///home/me/odd.sock")
+	someone.Dir = s.Dir
+	someone.Owner = func(string) (int, error) { return 1001, nil }
+	if _, err := someone.Target(context.Background()); !errors.Is(err, onboarding.ErrDockerSocketOwner) {
+		t.Fatalf("a remembered answer overrode the owner check: %v", err)
 	}
 }

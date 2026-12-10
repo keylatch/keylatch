@@ -123,7 +123,7 @@ var (
 	ErrDockerBinary        = newError("docker_binary", "Keylatch will not run the docker program it found, because it is a relative path or sits in a folder anyone can write to.", "keylatch setup docker")
 	ErrDockerSocket        = newError("docker_socket", "Docker is reached through a socket Keylatch does not know. Check that it is yours and confirm it, or run this again.", "keylatch setup docker")
 	ErrDockerSocketOwner   = newError("docker_socket_owner", "The Docker socket belongs to another user, so Keylatch will not use it.", "keylatch setup docker")
-	ErrCannotCheck         = newError("cannot_check", "Keylatch could not check what is already set up, so it changed nothing. Make sure Docker works, then run this again.", "keylatch setup docker")
+	ErrCannotCheck         = newError("cannot_check", "Keylatch could not check what is already set up, so it changed nothing. Run docker info: if it shows an error, fix that first. Then run keylatch setup docker again.", "keylatch setup docker")
 	ErrDockerBusy          = newError("docker_busy", "Another Docker setup is already running. Wait for it to end.", "keylatch setup docker")
 	ErrTerminalRequired    = newError("terminal_required", "This command asks you questions, so run it yourself in a terminal.", "keylatch setup docker")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
