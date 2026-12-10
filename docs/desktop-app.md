@@ -66,7 +66,7 @@ The tray menu shows the broker, the gateway and the last error.
 | Diagnostics | Diagnostics page, a health dot on each connection | `keylatch doctor` |
 | Policy, `run`, audit, backup, key rotation, `gateway apply`, the gateway as a service | Not in the app | `keylatch policy`, `run`, `audit`, `config`, `gateway` |
 
-Issuing a token needs an approval on the system prompt (polkit on Linux, Touch ID or your password on macOS, Windows Hello or your password on Windows). Where a system has no such prompt, or the app was started from an agent's session, the app refuses; use `keylatch gateway token create` in a terminal. The gateway runs in its own session and keeps running when the app closes. It listens on `127.0.0.1:7878` unless `KEYLATCH_GATEWAY_LISTEN` or the operator configuration says otherwise.
+Issuing a token needs an approval on a system prompt that shows what it approves (Touch ID or your password on macOS, Windows Hello or your password on Windows). Linux has no such prompt for an ordinary user's program: where that is so, or the app was started from an agent's session, the app refuses; use `keylatch gateway token create` in a terminal. The gateway runs in its own session and keeps running when the app closes. It listens on `127.0.0.1:7878` unless `KEYLATCH_GATEWAY_LISTEN` or the operator configuration says otherwise.
 
 Deciding an approval needs an admin session. With the system broker, confirm with your operating system's prompt first, then decide in the app. If the broker is unavailable the page says so.
 

@@ -42,6 +42,14 @@ const expirySkew = 2 * time.Minute
 // been revoked (or revocation was attempted) when this error is returned.
 var ErrScopeMismatch = errors.New("github_app: issued token does not match the requested scope")
 
+// GitHubRefusedError is GitHub's refusal of an installation token request. It
+// carries the HTTP status and nothing GitHub said, so it is safe to log.
+type GitHubRefusedError struct{ Status int }
+
+func (e *GitHubRefusedError) Error() string {
+	return fmt.Sprintf("github_app: GitHub refused the token request (HTTP %d)", e.Status)
+}
+
 // GitHubAppInstallationStrategy exchanges a GitHub App private key for an
 // installation access token via POST /app/installations/{id}/access_tokens.
 // The JWT is signed in-process; the private key is never sent anywhere.
@@ -256,7 +264,7 @@ func (s *GitHubAppInstallationStrategy) MintScopedRepos(ctx context.Context, sco
 	}
 	defer clear(body)
 	if status != http.StatusCreated && status != http.StatusOK {
-		return GitHubAppReposToken{}, fmt.Errorf("github_app: GitHub refused the token request (HTTP %d)", status)
+		return GitHubAppReposToken{}, &GitHubRefusedError{Status: status}
 	}
 
 	var reply accessTokenReply

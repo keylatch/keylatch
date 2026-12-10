@@ -267,7 +267,9 @@ Residual risks of the broker:
   non-dumpable process, one small socket protocol and fuzzing.
 - **Presence is as strong as the platform prompt.** On Linux, polkit asks for the
   user's own password every time (`auth_self`, never retained); a host without
-  polkit refuses privileged requests.
+  polkit refuses privileged requests. Without the broker, the Linux prompt cannot
+  name what it approves: the terminal shows that first, and the desktop app, which
+  has no terminal, refuses. Cancel a prompt you did not just ask for.
 - **An agent that hides is `host`.** It reaches only connections whose policy
   allows `host`, within their ceilings. Allow `host` only where that is acceptable.
 - **Upstream keys that lived in your account before adoption** could have been

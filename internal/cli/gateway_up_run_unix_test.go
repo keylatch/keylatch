@@ -276,7 +276,7 @@ func TestGatewayUp_BackendCredentialFlagErrors(t *testing.T) {
 	assert.Equal(t, exitcode.BackendUnavailable, caExitCode(err))
 }
 
-func TestGatewayUp_UnreadableOperatorConfigFallsBackToLoopback(t *testing.T) {
+func TestGatewayUp_UndecodableOperatorConfigStopsTheGateway(t *testing.T) {
 	cbGatewayInit(t)
 	// The operator config is read from the operator's home (the password
 	// database), not $HOME; point it at a home whose config is broken.
@@ -287,10 +287,10 @@ func TestGatewayUp_UnreadableOperatorConfigFallsBackToLoopback(t *testing.T) {
 	cfgPath := paths.DefaultConfig(home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfgPath), 0o700))
 	require.NoError(t, os.WriteFile(cfgPath, []byte("{broken"), 0o600))
-	g := startGatewayUp(t)
-	assert.Contains(t, g.errOut.String(), "gateway: the operator config is not used:")
-	assert.Contains(t, g.out.String(), "gateway: listening on 127.0.0.1:"+g.port)
-	require.NoError(t, g.stop(t))
+	_, _, err := cbRun(t, "gateway", "up")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "decode config")
+	assert.NotContains(t, err.Error(), "no backend configured")
 }
 
 // detachedGateway runs `gateway up --detach` with the test binary standing in

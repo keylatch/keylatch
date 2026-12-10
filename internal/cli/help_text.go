@@ -83,7 +83,7 @@ credential is refused. Wildcard values need --allow-wildcard.`,
 		long: `Create, list and revoke gateway tokens: the credentials a caller presents to the
 gateway instead of a provider key. A token created with --renewable-for lives on
 while it is used, up to that limit; there is nothing to renew by hand.`,
-		example: `  keylatch gateway token create ci-bot --ttl 8h --renewable-for 720h --out token
+		example: `  keylatch gateway token create ci-bot --ttl 1h --renewable-for 720h --out token
   keylatch gateway token list
   keylatch gateway token revoke ci-bot --all`,
 	},

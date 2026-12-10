@@ -112,7 +112,7 @@ func TestSetupAgents_InteractiveShowsTheDiffBeforeWriting(t *testing.T) {
 		code    string
 	}{
 		{name: "confirmed", answers: "\ny\nn\n\n", written: true},
-		{name: "declined", answers: "\nn\n", code: "agent_setup_failed"},
+		{name: "declined", answers: "\nn\nn\n"},
 		{name: "none", answers: "none\n"},
 	}
 	for _, tc := range cases {
@@ -128,6 +128,12 @@ func TestSetupAgents_InteractiveShowsTheDiffBeforeWriting(t *testing.T) {
 				var n *onboarding.NextStepError
 				require.ErrorAs(t, err, &n)
 				assert.Equal(t, tc.code, n.Code)
+			}
+			if tc.name == "declined" {
+				require.NoError(t, err, "declining one agent skips it and setup goes on")
+				assert.Contains(t, stdout, "Skipped Claude Code")
+				assert.Contains(t, stdout, "nothing has been tested yet")
+				assert.NotContains(t, stdout, "You're set up!")
 			}
 			if tc.name != "none" {
 				assert.Contains(t, stdout, "+++", "the diff is shown")

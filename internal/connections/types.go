@@ -63,6 +63,10 @@ type TestResult struct {
 	// Markers are allowed-listed body substrings found in the response.
 	// Token-shaped substrings are stripped before inclusion.
 	Markers []string `json:"markers,omitempty"`
+	// Cause says why a stored reference could not be read: one of
+	// reference_tool_missing, reference_not_signed_in, reference_not_found or
+	// reference_unresolved. A fixed enum, never the tool's own text.
+	Cause string `json:"cause,omitempty"`
 }
 
 // Test status enum values.
