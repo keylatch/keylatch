@@ -28,7 +28,9 @@ The desktop app shows the same three choices. In Docker there is no OS keychain,
 
 The broker step offers to install the system broker, with Yes as the default, on every operating system.
 
-- Linux without systemd, and WSL, cannot run the broker. The step is skipped, keylatch runs in in-user mode, and the explanation printed is the one from the broker platform check, so the setup text and the command that refuses agree.
+- Linux without systemd, and WSL without systemd, cannot run the broker. The step is skipped, keylatch runs in in-user mode, and the explanation printed is the one from the broker platform check, so the setup text and the command that refuses agree. On WSL it is one sentence and the next step: turn systemd on in `/etc/wsl.conf`, then run `sudo keylatch setup broker`.
+- WSL with systemd runs the broker like any Linux. Setup first shows a plain notice that keylatch works there with less protection than on ordinary Linux and that programs running on Windows may be able to get around it; the technical reason is in the broker guide. A run that never prompts adds the notice to its warnings instead. WSL is recognised by the kernel name or the interop file, and a container on a WSL host is not WSL.
+- Where the OS keychain cannot be used (inside WSL a Linux keyring is usually absent), the vault step lists 1Password and Bitwarden first.
 - In Docker the step does not apply: the container is the boundary.
 - In the desktop app the operating system asks for permission to install the broker. A macOS step for the Endpoint Security extension exists in the copy and is hidden until a release includes the extension.
 
@@ -166,7 +168,7 @@ A build without the list, such as a development build, does not suggest the desk
 | Desktop app is published for this system | The desktop app is also available for this system: https://github.com/keylatch/keylatch/releases |
 | macOS CLI is not signed | If macOS says it cannot verify keylatch, run: xattr -dr com.apple.quarantine &lt;path to keylatch&gt; |
 | Windows CLI is not signed | If Windows SmartScreen stops keylatch, choose More info → Run anyway. |
-| Linux without systemd, or WSL | The system broker is not available on this machine. Keylatch runs in in-user mode instead. The full explanation is printed by the broker platform check. |
+| Linux or WSL without systemd | The system broker is not available on this machine. Keylatch runs in in-user mode instead. The full explanation is printed by the broker platform check. |
 
 ### Items some machines show
 

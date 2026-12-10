@@ -131,8 +131,32 @@ func defaultVault(s vaultState, configured string) string {
 		return vaultBitwarden
 	case s.OPReady:
 		return vaultOnePass
+	case s.KeychainErr != nil && s.BWFound:
+		return vaultBitwarden
+	case s.KeychainErr != nil && s.OPFound:
+		return vaultOnePass
 	}
 	return vaultKeychain
+}
+
+// vaultOrder puts the OS keychain last when it cannot be used here (on WSL a
+// keyring is usually absent), so the password managers are offered first.
+func vaultOrder(choices []onboarding.Choice, s vaultState) []onboarding.Choice {
+	if s.KeychainErr == nil {
+		return choices
+	}
+	out := make([]onboarding.Choice, 0, len(choices))
+	for _, ch := range choices {
+		if ch.ID != vaultKeychain {
+			out = append(out, ch)
+		}
+	}
+	for _, ch := range choices {
+		if ch.ID == vaultKeychain {
+			out = append(out, ch)
+		}
+	}
+	return out
 }
 
 func configuredBackend(c *cobra.Command) string {
@@ -224,6 +248,7 @@ func (r *setupRun) stepVault() error {
 		state, detected = detectVaults(r.c, ""), true
 		r.say("%s", text.Hint)
 		var err error
+		text.Choices = vaultOrder(text.Choices, state)
 		if choice, err = r.choose(text, defaultVault(state, configured), vaultNotes(state, r.o.advanced)); err != nil {
 			return err
 		}

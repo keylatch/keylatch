@@ -95,7 +95,7 @@ func DocsMarkdown() string {
 	fmt.Fprintf(&b, "| Desktop app is published for this system | %s |\n", cell(hintTexts.DesktopApp))
 	fmt.Fprintf(&b, "| macOS CLI is not signed | %s |\n", cell(hintTexts.Quarantine))
 	fmt.Fprintf(&b, "| Windows CLI is not signed | %s |\n", cell(hintTexts.SmartScreen))
-	fmt.Fprintf(&b, "| Linux without systemd, or WSL | %s |\n", cell(BrokerUnavailable+" The full explanation is printed by the broker platform check."))
+	fmt.Fprintf(&b, "| Linux or WSL without systemd | %s |\n", cell(BrokerUnavailable+" The full explanation is printed by the broker platform check."))
 
 	b.WriteString("\n### Items some machines show\n\n| Item | Path | System | Shown by default | Text |\n|---|---|---|---|---|\n")
 	for _, x := range Extras() {
