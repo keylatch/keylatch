@@ -259,3 +259,54 @@ func TestScriptsRefuseValuesThatWereNotChecked(t *testing.T) {
 	_, err = KeyScript("/home/dev", "Bad Name", "line")
 	assert.Error(t, err)
 }
+
+func TestUninstallPutsTheVMBackAsItWas(t *testing.T) {
+	needUnix(t)
+	home := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh/authorized_keys"), []byte("ssh-ed25519 AAAAmine me@laptop\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Dev\n"), 0o644))
+	before := snap(t, home)
+
+	_, code := runSh(t, home, installScript(t, home), "")
+	require.Equal(t, 0, code)
+	_, pub, _ := NewKey("t")
+	cp, _ := CheckScriptPath(home)
+	line, err := AuthorizedLine(pub, "devbox", 41000, cp)
+	require.NoError(t, err)
+	ks, err := KeyScript(home, "devbox", line)
+	require.NoError(t, err)
+	_, code = runSh(t, home, ks, "")
+	require.Equal(t, 0, code)
+	ts, _ := TokenScript(home, "tok-1")
+	_, code = runSh(t, home, ts, "")
+	require.Equal(t, 0, code)
+
+	un, err := UninstallScript(home, "devbox")
+	require.NoError(t, err)
+	for range 2 {
+		out, code := runSh(t, home, un, "")
+		require.Equal(t, 0, code, out)
+	}
+	after := snap(t, home)
+	assert.NotContains(t, after, ".config/keylatch")
+	assert.Equal(t, before[".ssh/authorized_keys"], after[".ssh/authorized_keys"])
+	assert.Equal(t, before[".gitconfig"], after[".gitconfig"])
+	assert.NoFileExists(t, filepath.Join(home, ".local/bin/gh"))
+
+	// Taking back with another home does nothing.
+	_, code = runSh(t, t.TempDir(), un, "")
+	assert.Equal(t, 3, code)
+}
+
+func TestSafeStderrAndAcceptedHostKey(t *testing.T) {
+	in := "Warning: fake from the VM\nkeylatch: ok one\nkeylatch: \x1b[2Jbad\x07 two\n" + "keylatch: " + string(make([]byte, 0)) + "x\n" +
+		"debug1: Server host key: ssh-ed25519 SHA256:abc123\nkeylatch: 3\nkeylatch: 4\nkeylatch: 5\nkeylatch: 6\n"
+	got := SafeStderr([]byte(in))
+	assert.Equal(t, []string{"keylatch: ok one", "keylatch: [2Jbad two", "keylatch: x", "keylatch: 3", "keylatch: 4"}, got)
+	assert.Equal(t, "SHA256:abc123", AcceptedHostKey([]byte(in)))
+	assert.Empty(t, AcceptedHostKey([]byte("nothing")))
+	assert.Empty(t, Fingerprint("junk"))
+	long := "keylatch: " + string(make([]byte, 0)) + strings.Repeat("a", 500)
+	assert.Len(t, SafeStderr([]byte(long))[0], maxRelayedWidth)
+}

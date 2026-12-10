@@ -40,7 +40,7 @@ type vmGateway interface {
 	CAPEM() ([]byte, error)
 	// MintToken makes a token that lives an hour unused and thirty days in
 	// all, after the person approved it.
-	MintToken(ctx context.Context, actor, summary string) (jwt, id string, err error)
+	MintToken(ctx context.Context, actor, summary string, repos []string) (jwt, id string, err error)
 	Revoke(id string) error
 	RevokeOthers(actor, keep string) error
 }
@@ -132,9 +132,17 @@ func (realVMGateway) CAPEM() ([]byte, error) {
 	return []byte(ca.PEM), nil
 }
 
-func (g realVMGateway) MintToken(ctx context.Context, actor, summary string) (string, string, error) {
-	if _, err := requirePresence(ctx, presence.ActionGatewayToken, "%s", summary); err != nil {
+func (g realVMGateway) MintToken(ctx context.Context, actor, summary string, repos []string) (string, string, error) {
+	caller := callerkind.Local(g.lookup, interactiveStdin()).Kind
+	if caller == callerkind.Agent {
+		return "", "", NewSecurityBlock("an agent session cannot make a token for a VM")
+	}
+	proof, err := requirePresence(ctx, presence.ActionGatewayToken, "%s", summary)
+	if err != nil {
 		return "", "", err
+	}
+	if !proof.Covers(presence.ActionGatewayToken, summary) {
+		return "", "", NewSecurityBlock("the approval does not cover this token")
 	}
 	key, err := LoadGatewaySigningKey(g.lookup, false)
 	if err != nil {
@@ -143,9 +151,11 @@ func (g realVMGateway) MintToken(ctx context.Context, actor, summary string) (st
 	defer clear(key)
 	jwt, t, err := token.Mint(token.TokenSpec{
 		Actor:        actor,
-		Capabilities: []string{gateway.ProxyGitHubCapability},
+		Capabilities: []string{token.MintRepositoryCapability},
+		Repositories: repos,
+		Approval:     proof.Method,
 		TTL:          token.MaxTTL,
-		Caller:       callerkind.Local(g.lookup, interactiveStdin()).Kind,
+		Caller:       caller,
 		StorePath:    paths.GatewayTokens(g.lookup),
 		SigningKey:   key,
 		RenewUntil:   time.Now().Add(vmAccessWindow),
@@ -197,7 +207,7 @@ func vmListenerFile(cfg config.Config, g vmtunnel.Guest) gatewayApplyFile {
 		o, _, _ := strings.Cut(r, "/")
 		byOwner[o] = append(byOwner[o], r)
 	}
-	p := applyProxy{Listen: listen, Host: "github.com"}
+	p := applyProxy{Listen: listen, Host: "github.com", RepositoryTokensOnly: true}
 	for _, o := range slices.Sorted(maps.Keys(byOwner)) {
 		p.Installations = append(p.Installations, applyInstallation{Owner: o, Repositories: byOwner[o]})
 	}

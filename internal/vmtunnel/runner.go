@@ -21,14 +21,14 @@ type Runner interface {
 // Result is the outcome of a command.
 type Result struct {
 	Stdout []byte
+	// Stderr is what the command wrote to standard error, capped. It is never
+	// shown as it is: see SafeStderr.
+	Stderr []byte
 	Exit   int
 }
 
 // ExecRunner runs commands on this computer.
 type ExecRunner struct {
-	// Stderr receives the command's standard error. Interactive runs set it
-	// to the terminal so ssh can show its own warnings; nil discards it.
-	Stderr io.Writer
 	// Env replaces the environment when non-nil.
 	Env []string
 }
@@ -51,15 +51,15 @@ func (r ExecRunner) Run(ctx context.Context, argv []string, stdin io.Reader) (Re
 		return Result{}, errors.New("no command")
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // argv is built from validated parts
-	out := &capWriter{n: maxOutput}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Env = stdin, out, r.Stderr, r.Env
+	out, errOut := &capWriter{n: maxOutput}, &capWriter{n: maxOutput}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Env = stdin, out, errOut, r.Env
 	err := cmd.Run()
 	var ee *exec.ExitError
 	switch {
 	case err == nil:
-		return Result{Stdout: out.buf.Bytes()}, nil
+		return Result{Stdout: out.buf.Bytes(), Stderr: errOut.buf.Bytes()}, nil
 	case errors.As(err, &ee) && ctx.Err() == nil:
-		return Result{Stdout: out.buf.Bytes(), Exit: ee.ExitCode()}, nil
+		return Result{Stdout: out.buf.Bytes(), Stderr: errOut.buf.Bytes(), Exit: ee.ExitCode()}, nil
 	}
 	return Result{}, err
 }

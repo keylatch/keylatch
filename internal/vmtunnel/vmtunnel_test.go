@@ -74,7 +74,7 @@ func TestAuthorizedLineRestrictsTheKey(t *testing.T) {
 	require.NoError(t, err)
 	line, err := AuthorizedLine(pub, "devbox", 41000, "/home/me/.config/keylatch/vm-check")
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(line, `restrict,port-forwarding,permitlisten="127.0.0.1:41000",command="/home/me/.config/keylatch/vm-check" ssh-ed25519 `), line)
+	assert.True(t, strings.HasPrefix(line, `restrict,port-forwarding,permitlisten="127.0.0.1:41000",permitopen="keylatch.invalid:1",command="/home/me/.config/keylatch/vm-check" ssh-ed25519 `), line)
 	assert.True(t, strings.HasSuffix(line, " keylatch-vm-devbox"))
 	for _, bad := range []string{"", "ssh-ed25519", "ssh-dss AAAA", "ssh-ed25519 AA\"A"} {
 		_, err := AuthorizedLine(bad, "devbox", 41000, "/x")

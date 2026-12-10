@@ -2092,17 +2092,19 @@ a GitHub token: it holds a Keylatch token that works only through a connection
 from this computer, and that stops working after an hour without use.
 
 The destination is user@host, or a name from your ssh configuration. The VM needs
-only sh, git and an OpenSSH server (7.8 or newer); no root and no firewall change.
-You sign in once with your own ssh setup; your ssh agent is not forwarded. Keylatch
-then makes a key of its own for this VM, which the VM allows to open one port on
+only sh, git and an OpenSSH server (8.0 or newer); no root and no firewall change.
+You sign in with your own ssh setup; your ssh agent is not forwarded. Setup first only
+looks, then asks for your consent, which lists what will be added. Only then does
+Keylatch make a key of its own for this VM, which the VM allows to open one port on
 its loopback and to run one script that reports, and nothing else. A background
 service on this computer (a systemd user unit, or a LaunchAgent on macOS) keeps
 that connection up; keep this computer on while the VM works.
 
 The VM gets its own listener on this computer, limited to the repositories you
 choose, so it cannot use another VM's repositories. The connection stays on
-loopback on both sides. A user of the VM can connect to the VM's side of it, so
-the token is what protects it: keep other people off the VM.
+loopback on both sides. The token is limited to the VM's repositories. A user of the VM can still
+connect to the VM's side of it, or listen on that port first and read the token
+from the request, so keep other people off the VM.
 
 Setup ends only after git ls-remote worked on the VM for each chosen repository.
 Run it again to renew a token that expired, or with --choose to pick other

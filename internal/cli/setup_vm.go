@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/onboarding"
 	"github.com/keylatch/keylatch/internal/paths"
@@ -42,17 +44,19 @@ a GitHub token: it holds a Keylatch token that works only through a connection
 from this computer, and that stops working after an hour without use.
 
 The destination is user@host, or a name from your ssh configuration. The VM needs
-only sh, git and an OpenSSH server (7.8 or newer); no root and no firewall change.
-You sign in once with your own ssh setup; your ssh agent is not forwarded. Keylatch
-then makes a key of its own for this VM, which the VM allows to open one port on
+only sh, git and an OpenSSH server (8.0 or newer); no root and no firewall change.
+You sign in with your own ssh setup; your ssh agent is not forwarded. Setup first only
+looks, then asks for your consent, which lists what will be added. Only then does
+Keylatch make a key of its own for this VM, which the VM allows to open one port on
 its loopback and to run one script that reports, and nothing else. A background
 service on this computer (a systemd user unit, or a LaunchAgent on macOS) keeps
 that connection up; keep this computer on while the VM works.
 
 The VM gets its own listener on this computer, limited to the repositories you
 choose, so it cannot use another VM's repositories. The connection stays on
-loopback on both sides. A user of the VM can connect to the VM's side of it, so
-the token is what protects it: keep other people off the VM.
+loopback on both sides. The token is limited to the VM's repositories. A user of the VM can still
+connect to the VM's side of it, or listen on that port first and read the token
+from the request, so keep other people off the VM.
 
 Setup ends only after git ls-remote worked on the VM for each chosen repository.
 Run it again to renew a token that expired, or with --choose to pick other
@@ -112,11 +116,28 @@ type vmSetup struct {
 	screen *vmScreen
 	guest  vmtunnel.Guest
 	have   bool
+	fresh  bool
 	probe  *vmtunnel.Probe
 	cache  *vmtunnel.Check
+	target vmtunnel.Target
+	// accepted is the fingerprint of the host key the person's own ssh
+	// accepted; hostKeys are the keys the VM reported that match it.
+	accepted string
+	hostKeys []string
+	// made lists what this run added, so a failed run can take it back.
+	made vmMade
 	// choose asks for the repositories again; dirty means the settings on the
 	// VM must be written again; waitTunnel gives a new tunnel time to come up.
 	choose, dirty, waitTunnel bool
+}
+
+// vmMade records what a run added, in both places.
+type vmMade struct {
+	record, localKey, remoteKey, remoteFiles, token, service, listener bool
+}
+
+func (m vmMade) any() bool {
+	return m.record || m.localKey || m.remoteKey || m.remoteFiles || m.token || m.service
 }
 
 func newVMSetup(c *cobra.Command, dest vmtunnel.Dest, doctor bool) (*vmSetup, error) {
@@ -134,7 +155,7 @@ func newVMSetup(c *cobra.Command, dest vmtunnel.Dest, doctor bool) (*vmSetup, er
 	return &vmSetup{
 		out: out, doctor: doctor, dest: dest, name: dest.Name(), ssh: sshPath,
 		background: vmtunnel.ExecRunner{},
-		login:      vmtunnel.ExecRunner{Stderr: c.ErrOrStderr()},
+		login:      vmtunnel.ExecRunner{},
 		store:      vmtunnel.Store{Dir: paths.ConfigDir(lookup)},
 		svc:        mgr, gw: realVMGateway{lookup: lookup}, github: gh,
 		readLine: readLine, sleep: sleepContext, ports: vmtunnel.RandomPorts,
@@ -220,6 +241,7 @@ func (v *vmSetup) plan() onboarding.Plan {
 	gh := onboarding.Check{ID: "github", OK: "GitHub is connected", Test: v.github.stored, Fix: v.github.connect}
 	gw := onboarding.Check{ID: "gateway", OK: v.text("", "Keylatch is running here"), Test: v.gatewayUp}
 	repos := onboarding.Check{ID: "repositories", Test: v.chosen, Fix: v.pick}
+	key := onboarding.Check{ID: "key", Test: v.keyWorks, Fix: v.installKey}
 	listener := onboarding.Check{ID: "listener", Test: v.listener, Fix: v.serve}
 	files := onboarding.Check{ID: "files", Test: v.files, Fix: v.install}
 	tunnel := onboarding.Check{ID: "tunnel", OK: v.text("", "The connection to %s is up"), Test: v.tunnelUp, Fix: v.startTunnel}
@@ -231,7 +253,9 @@ func (v *vmSetup) plan() onboarding.Plan {
 	if v.doctor {
 		p.Checks = []onboarding.Check{gw, gh, ssh, git, listener, files, tunnel, reach, tok, cert}
 	} else {
-		p.Checks = []onboarding.Check{ssh, git, gh, gw, repos, listener, files, tunnel, reach, tok, cert}
+		// Everything that is added comes after the person's consent: the
+		// connection and the probe only read.
+		p.Checks = []onboarding.Check{ssh, git, gh, gw, repos, key, listener, files, tunnel, reach, tok, cert}
 	}
 	for i := range p.Checks {
 		if f := p.Checks[i].Fix; f != nil {
@@ -260,9 +284,14 @@ func (v *vmSetup) run(ctx context.Context) error {
 	if err != nil || (!ok && v.doctor) {
 		return v.fail(v.err(onboarding.ErrVMNotSetUp, err))
 	}
-	v.guest, v.have = g, ok
+	v.guest, v.have, v.fresh = g, ok, !ok
 	if d, err := vmtunnel.ParseDest(g.Destination); v.doctor && err == nil {
 		v.dest = d
+	}
+	if !v.doctor {
+		if e := v.resolve(ctx); e != nil {
+			return v.fail(e)
+		}
 	}
 	v.screen = &vmScreen{out: v.out}
 	v.github.screen = &githubScreen{out: v.out}
@@ -272,6 +301,9 @@ func (v *vmSetup) run(ctx context.Context) error {
 		run = onboarding.Diagnose
 	}
 	out := run(ctx, v.plan(), v.screen)
+	if out.State == onboarding.StateFailed && !v.doctor {
+		v.takeBack(context.WithoutCancel(ctx))
+	}
 	switch {
 	case out.State == onboarding.StateFinished && v.doctor:
 		fmt.Fprint(v.out, "\nEverything works.\n")
@@ -333,6 +365,18 @@ func (v *vmSetup) remote(ctx context.Context) (vmtunnel.Check, error) {
 }
 
 func (v *vmSetup) reachable(ctx context.Context) error {
+	if v.probe != nil {
+		return nil
+	}
+	_, err := v.remote(ctx)
+	return err
+}
+
+// keyWorks passes when the dedicated key signs in.
+func (v *vmSetup) keyWorks(ctx context.Context) error {
+	if v.probe != nil && !v.made.remoteKey {
+		return v.err(onboarding.ErrVMKeyRefused, nil)
+	}
 	_, err := v.remote(ctx)
 	return err
 }
@@ -361,18 +405,7 @@ func (v *vmSetup) gatewayUp(context.Context) error {
 	return nil
 }
 
-// connect is the one interactive step: with the person's own ssh setup it
-// finds out what the VM has and allows the dedicated key there.
 func (v *vmSetup) connect(ctx context.Context, _ onboarding.Asker) error {
-	t, err := vmtunnel.Resolve(ctx, v.background, v.ssh, v.dest)
-	switch {
-	case errors.Is(err, vmtunnel.ErrJumpHost):
-		return v.err(onboarding.ErrVMJumpHost, err)
-	case errors.Is(err, vmtunnel.ErrNoHostChecks):
-		return v.err(onboarding.ErrVMHostChecks, err)
-	case err != nil:
-		return v.err(onboarding.ErrVMUnreachable, err)
-	}
 	args, err := vmtunnel.InteractiveArgs(v.ssh, v.dest)
 	if err != nil {
 		return v.err(onboarding.ErrVMDestination, err)
@@ -387,6 +420,7 @@ func (v *vmSetup) connect(ctx context.Context, _ onboarding.Asker) error {
 	}
 	res, err := v.login.Run(ctx, args, strings.NewReader(script))
 	if err != nil || res.Exit != 0 {
+		v.relay(res)
 		return v.err(onboarding.ErrVMUnreachable, err)
 	}
 	probe, err := vmtunnel.ParseProbe(res.Stdout, cands)
@@ -397,6 +431,11 @@ func (v *vmSetup) connect(ctx context.Context, _ onboarding.Asker) error {
 	if !probe.Git {
 		return v.err(onboarding.ErrVMNoGit, nil)
 	}
+	// The VM may only vouch for the key the person's own ssh accepted.
+	v.accepted = vmtunnel.AcceptedHostKey(res.Stderr)
+	if v.hostKeys = vmtunnel.AcceptedKeys(probe.HostKeys, v.accepted); len(v.hostKeys) == 0 {
+		return v.err(onboarding.ErrVMHostKey, nil)
+	}
 	port := v.guest.GuestPort
 	if !v.have || port == 0 {
 		port = probe.FreePort
@@ -404,36 +443,68 @@ func (v *vmSetup) connect(ctx context.Context, _ onboarding.Asker) error {
 	if port == 0 {
 		return v.err(onboarding.ErrVMNoPort, nil)
 	}
+	g := v.guest
+	g.Name, g.Destination, g.User, g.Host, g.SSHPort = v.name, v.dest.String(), v.target.User, v.target.Host, v.target.Port
+	g.Home, g.GHPath, g.GuestPort = probe.Home, probe.GH, port
+	v.guest, v.have = g, true
+	return nil
+}
+
+// resolve asks ssh where the destination leads and refuses a name that is
+// already used for another user or address.
+func (v *vmSetup) resolve(ctx context.Context) *onboarding.NextStepError {
+	t, err := vmtunnel.Resolve(ctx, v.background, v.ssh, v.dest)
+	switch {
+	case errors.Is(err, vmtunnel.ErrJumpHost):
+		return v.err(onboarding.ErrVMJumpHost, err)
+	case errors.Is(err, vmtunnel.ErrNoHostChecks):
+		return v.err(onboarding.ErrVMHostChecks, err)
+	case err != nil:
+		return v.err(onboarding.ErrVMUnreachable, err)
+	}
+	if v.have && (v.guest.User != t.User || v.guest.Host != t.Host || v.guest.SSHPort != t.Port) {
+		return v.err(onboarding.ErrVMNameTaken, nil)
+	}
+	v.target = t
+	return nil
+}
+
+// installKey makes the dedicated key and allows it on the VM. It runs after
+// the person agreed.
+func (v *vmSetup) installKey(ctx context.Context, _ onboarding.Asker) error {
+	if v.probe == nil {
+		return v.err(onboarding.ErrVMKeyRefused, nil)
+	}
+	g := v.guest
+	_, keyErr := os.Stat(v.store.KeyPath(v.name))
 	pub, err := vmtunnel.LoadOrCreateKey(v.store.KeyPath(v.name), vmtunnel.KeyTag(v.name))
 	if err != nil {
 		return v.err(onboarding.ErrVMKeyRefused, err)
 	}
-	known, err := vmtunnel.KnownHosts(t, probe.HostKeys)
+	v.made.localKey = v.made.localKey || keyErr != nil
+	known, err := vmtunnel.KnownHosts(v.target, v.hostKeys)
 	if err != nil {
 		return v.err(onboarding.ErrVMKeyRefused, err)
 	}
 	if err := vmtunnel.WritePrivate(v.store.KnownHostsPath(v.name), []byte(known)); err != nil {
 		return v.err(onboarding.ErrVMKeyRefused, err)
 	}
-	checkPath, err := vmtunnel.CheckScriptPath(probe.Home)
+	checkPath, err := vmtunnel.CheckScriptPath(g.Home)
 	if err != nil {
 		return v.err(onboarding.ErrVMUnreachable, err)
 	}
-	line, err := vmtunnel.AuthorizedLine(pub, v.name, port, checkPath)
+	line, err := vmtunnel.AuthorizedLine(pub, v.name, g.GuestPort, checkPath)
 	if err != nil {
 		return v.err(onboarding.ErrVMKeyRefused, err)
 	}
-	keyScript, err := vmtunnel.KeyScript(probe.Home, v.name, line)
+	script, err := vmtunnel.KeyScript(g.Home, v.name, line)
 	if err != nil {
 		return v.err(onboarding.ErrVMKeyRefused, err)
 	}
-	if res, err := v.login.Run(ctx, args, strings.NewReader(keyScript)); err != nil || res.Exit != 0 {
+	v.made.remoteKey = true
+	if err := v.runOnVM(ctx, script); err != nil {
 		return v.err(onboarding.ErrVMKeyRefused, err)
 	}
-	g := v.guest
-	g.Name, g.Destination, g.User, g.Host, g.SSHPort = v.name, v.dest.String(), t.User, t.Host, t.Port
-	g.Home, g.GHPath, g.GuestPort = probe.Home, probe.GH, port
-	v.guest, v.have = g, true
 	return nil
 }
 
@@ -466,7 +537,10 @@ func (v *vmSetup) pick(ctx context.Context, _ onboarding.Asker) error {
 		}
 		step, steps = 2, 2
 	}
-	fmt.Fprintf(v.out, "\n%d of %d  Let %s read and change %s for 30 days?\nType \"yes\" to allow: ", step, steps, v.name, joinAnd(picked))
+	if len(picked) > token.MaxRepositories {
+		return v.err(onboarding.ErrVMTooMany, nil)
+	}
+	fmt.Fprintf(v.out, "\n%d of %d  Let %s read and change %s for 30 days?\n%sType \"yes\" to allow: ", step, steps, v.name, joinAnd(picked), vmConsentText(v.name))
 	if strings.TrimSpace(v.readLine()) != "yes" {
 		return v.err(onboarding.ErrVMNotApproved, nil)
 	}
@@ -480,7 +554,21 @@ func (v *vmSetup) pick(ctx context.Context, _ onboarding.Asker) error {
 	}
 	v.guest = g
 	v.choose, v.dirty = false, true
-	return v.store.Put(g)
+	if err := v.store.Put(g); err != nil {
+		return err
+	}
+	v.made.record = v.fresh
+	return nil
+}
+
+// vmConsentText says, before anything is added, what will be added and who
+// else could get in the way.
+func vmConsentText(name string) string {
+	return "This adds:\n" +
+		"  - a key on " + name + ", which may only open one connection back to this computer;\n" +
+		"  - a background connection on this computer, started when you log in;\n" +
+		"  - git settings and a few files in ~/.config/keylatch on " + name + ".\n" +
+		"Other people with an account on " + name + " could use that connection and could change those files.\n"
 }
 
 // chooseRepositories reads "all" or numbers like "1 3" or "1,3".
@@ -529,6 +617,7 @@ func (v *vmSetup) listener(ctx context.Context) error {
 }
 
 func (v *vmSetup) serve(ctx context.Context, _ onboarding.Asker) error {
+	v.made.listener = v.fresh
 	if err := v.gw.Apply(ctx, v.guest); err != nil {
 		return err
 	}
@@ -572,6 +661,7 @@ func (v *vmSetup) install(ctx context.Context, _ onboarding.Asker) error {
 	if err != nil {
 		return v.err(onboarding.ErrVMInstallFailed, err)
 	}
+	v.made.remoteFiles = true
 	if err := v.runOnVM(ctx, script); err != nil {
 		return v.err(onboarding.ErrVMInstallFailed, err)
 	}
@@ -579,7 +669,6 @@ func (v *vmSetup) install(ctx context.Context, _ onboarding.Asker) error {
 	return nil
 }
 
-// runOnVM runs a script on the VM with the person's own ssh setup.
 func (v *vmSetup) runOnVM(ctx context.Context, script string) error {
 	args, err := vmtunnel.InteractiveArgs(v.ssh, v.dest)
 	if err != nil {
@@ -590,9 +679,21 @@ func (v *vmSetup) runOnVM(ctx context.Context, script string) error {
 		return err
 	}
 	if res.Exit != 0 {
+		v.relay(res)
 		return fmt.Errorf("the script on %s ended with status %d", v.name, res.Exit)
 	}
+	if v.accepted != "" && vmtunnel.AcceptedHostKey(res.Stderr) != v.accepted {
+		return errors.New("the host key changed during setup")
+	}
 	return nil
+}
+
+// relay shows the few lines Keylatch's own scripts wrote on the VM, and
+// nothing else the VM sent.
+func (v *vmSetup) relay(res vmtunnel.Result) {
+	for _, l := range vmtunnel.SafeStderr(res.Stderr) {
+		fmt.Fprintf(v.out, "  %s\n", l)
+	}
 }
 
 func (v *vmSetup) tunnelUp(context.Context) error {
@@ -604,6 +705,7 @@ func (v *vmSetup) tunnelUp(context.Context) error {
 
 func (v *vmSetup) startTunnel(context.Context, onboarding.Asker) error {
 	argv := v.link().TunnelArgs(v.guest.GuestPort, v.guest.HostPort)
+	v.made.service = true
 	if err := v.svc.Install(vmtunnel.Service{Name: v.name, Argv: argv}); err != nil {
 		return v.err(onboarding.ErrVMServiceFailed, err)
 	}
@@ -654,15 +756,14 @@ func (v *vmSetup) certOK(ctx context.Context) error {
 	return nil
 }
 
-// deliverToken makes a new token and sends it over ssh standard input. The
-// earlier tokens of this VM are revoked once the new one is in place.
 func (v *vmSetup) deliverToken(ctx context.Context, _ onboarding.Asker) error {
 	actor := vmActorPrefix + v.name
-	summary := fmt.Sprintf("Give %s a gateway token (github.proxy only, an hour unused, 30 days at most) for %s", v.name, strings.Join(v.guest.Repositories, ", "))
-	jwt, id, err := v.gw.MintToken(ctx, actor, summary)
+	summary := fmt.Sprintf("Give %s a Keylatch token limited to %s. With it, git and gh on %s can read and change code and pull requests in those repositories, but nothing else, through a connection from this computer. It works for an hour at a time while it is used, and for 30 days at most. Anyone who can read the token file on %s can use it until then.", v.name, strings.Join(v.guest.Repositories, ", "), v.name, v.name)
+	jwt, id, err := v.gw.MintToken(ctx, actor, summary, v.guest.Repositories)
 	if err != nil {
 		return err
 	}
+	v.made.token = true
 	script, err := vmtunnel.TokenScript(v.guest.Home, jwt)
 	if err == nil {
 		err = v.runOnVM(ctx, script)
@@ -672,6 +773,51 @@ func (v *vmSetup) deliverToken(ctx context.Context, _ onboarding.Asker) error {
 		return v.err(onboarding.ErrVMInstallFailed, err)
 	}
 	return v.gw.RevokeOthers(actor, id)
+}
+
+// takeBack removes what a failed first run added, here and on the VM as far
+// as they can be reached, and says what is left. A VM that was set up before
+// keeps what it had.
+func (v *vmSetup) takeBack(ctx context.Context) {
+	if !v.fresh || !v.made.any() {
+		return
+	}
+	var left []string
+	if v.made.service {
+		if err := v.svc.Remove(v.name); err != nil {
+			left = append(left, "the background connection on this computer (service keylatch-vm-"+v.name+")")
+		}
+	}
+	if v.made.token {
+		if err := v.gw.RevokeOthers(vmActorPrefix+v.name, ""); err != nil {
+			left = append(left, "a token (revoke it with keylatch gateway token revoke "+vmActorPrefix+v.name+" --all)")
+		}
+	}
+	if v.made.remoteKey || v.made.remoteFiles || v.made.token {
+		script, err := vmtunnel.UninstallScript(v.guest.Home, v.name)
+		if err == nil {
+			err = v.runOnVM(ctx, script)
+		}
+		if err != nil {
+			left = append(left, "the key and settings on "+v.name+" (see the guide for taking them off by hand)")
+		}
+	}
+	if v.made.record {
+		_ = v.store.Remove(v.name)
+	}
+	if v.made.localKey || v.made.remoteKey {
+		if err := v.store.RemoveFiles(v.name); err != nil {
+			left = append(left, "the key files in "+filepath.Dir(v.store.KeyPath(v.name)))
+		}
+	}
+	if v.made.listener {
+		left = append(left, "the listener for "+v.name+" in Keylatch's settings on this computer (remove it with keylatch gateway apply)")
+	}
+	if len(left) == 0 {
+		fmt.Fprintf(v.out, "  Removed what this run added.\n")
+		return
+	}
+	fmt.Fprintf(v.out, "  Left behind: %s.\n", strings.Join(left, "; "))
 }
 
 // prove is the real request: git ls-remote on the VM, for every repository.

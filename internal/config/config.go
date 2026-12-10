@@ -146,8 +146,14 @@ type GitHubProxyPolicy struct {
 	// here, resolve to a private (RFC 1918 or unique-local) address. Loopback,
 	// link-local and metadata addresses stay refused. It is refused for
 	// github.com and SUBDOMAIN.ghe.com.
-	AllowPrivateHost bool                       `json:"allow_private_host,omitempty"`
-	Installations    []GitHubInstallationPolicy `json:"installations"`
+	AllowPrivateHost bool `json:"allow_private_host,omitempty"`
+	// RepositoryTokensOnly makes the listener accept only a gateway token
+	// that is limited, in its signed claims, to repositories that include
+	// every repository of this listener. The static proxy token and tokens
+	// without a repository limit are refused. A VM's listener sets it, so a
+	// token taken from one VM works on no other listener.
+	RepositoryTokensOnly bool                       `json:"repository_tokens_only,omitempty"`
+	Installations        []GitHubInstallationPolicy `json:"installations"`
 }
 
 // GitHubInstallationPolicy limits the one installation token minted for an

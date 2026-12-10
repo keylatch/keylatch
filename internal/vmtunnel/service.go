@@ -22,6 +22,8 @@ type Service struct {
 // ends, and says whether it is running.
 type Manager interface {
 	Install(Service) error
+	// Remove stops and deletes the service of a VM; none is not an error.
+	Remove(name string) error
 	Active(name string) (bool, error)
 }
 
@@ -91,6 +93,20 @@ func (m Systemd) Install(s Service) error {
 			return fmt.Errorf("systemctl %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
 		}
 	}
+	return nil
+}
+
+// Remove stops and disables the unit and deletes its file.
+func (m Systemd) Remove(name string) error {
+	file := filepath.Join(m.Dir, UnitName(name))
+	if _, err := os.Stat(file); err != nil {
+		return nil //nolint:nilerr // nothing to remove
+	}
+	_, _ = m.Ctl("disable", "--now", UnitName(name))
+	if err := os.Remove(file); err != nil {
+		return err
+	}
+	_, _ = m.Ctl("daemon-reload")
 	return nil
 }
 
@@ -164,6 +180,16 @@ func (m Launchd) Install(s Service) error {
 		return fmt.Errorf("launchctl load: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// Remove unloads the agent and deletes its file.
+func (m Launchd) Remove(name string) error {
+	file := filepath.Join(m.Dir, Label(name)+".plist")
+	if _, err := os.Stat(file); err != nil {
+		return nil //nolint:nilerr // nothing to remove
+	}
+	_, _ = m.Ctl("unload", file)
+	return os.Remove(file)
 }
 
 // Active reports whether the agent has a running process.

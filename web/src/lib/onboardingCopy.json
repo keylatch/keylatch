@@ -578,6 +578,11 @@
       "next": "keylatch setup vm <destination>"
     },
     {
+      "code": "vm_host_key",
+      "message": "The host keys {name} reports are not the key your SSH accepted, so nothing was set up.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
       "code": "vm_install_failed",
       "message": "The settings could not be put on {name}.",
       "next": "keylatch setup vm <destination>"
@@ -601,6 +606,11 @@
       "code": "vm_locked",
       "message": "Keylatch is locked on this computer.",
       "next": "keylatch doctor"
+    },
+    {
+      "code": "vm_name_taken",
+      "message": "A VM called {name} is already set up for a different user or address. Give this one another name, for example with a Host entry in your SSH settings.",
+      "next": "keylatch setup vm <destination>"
     },
     {
       "code": "vm_no_git",
@@ -640,6 +650,11 @@
     {
       "code": "vm_token_rejected",
       "message": "{name} was turned away: its token has expired or was revoked.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_too_many",
+      "message": "One VM can use at most 16 repositories. Choose fewer.",
       "next": "keylatch setup vm <destination>"
     },
     {

@@ -258,6 +258,40 @@ chmod 600 "$f"
 `, nil
 }
 
+// UninstallScript renders the script that takes back what the install and the
+// key script added: the files of Keylatch (the gh wrapper only when it is
+// ours), the git include, the key of this VM, and the settings folder when it
+// is empty. Anything else stays.
+func UninstallScript(home, name string) (string, error) {
+	p, err := vmguest.PathsFor(home)
+	if err != nil {
+		return "", err
+	}
+	if !ValidName(name) {
+		return "", errors.New("the name is not valid")
+	}
+	checkPath, _ := CheckScriptPath(home)
+	tag := regexp.QuoteMeta(KeyTag(name))
+	pattern := "^" + regexp.QuoteMeta(p.GitConf) + "$"
+	var b strings.Builder
+	b.WriteString("set -u\numask 077\n" + homeGuard(home))
+	for _, f := range []string{p.Token, p.CA, p.GitConf, p.GitCredential, checkPath} {
+		b.WriteString("rm -f " + sq(f) + "\n")
+	}
+	b.WriteString("if [ -f " + sq(p.GHWrapper) + " ] && grep -q " + sq(vmguest.Marker) + " " + sq(p.GHWrapper) + "; then rm -f " + sq(p.GHWrapper) + "; fi\n")
+	b.WriteString("if command -v git >/dev/null 2>&1; then git config --global --unset include.path " + sq(pattern) + " || true; fi\n")
+	b.WriteString("rmdir " + sq(p.ConfigDir) + " 2>/dev/null || true\n")
+	b.WriteString(`f=$HOME/.ssh/authorized_keys
+if [ -f "$f" ]; then
+	t=$(mktemp "$HOME/.ssh/.keylatch-XXXXXX") || exit 5
+	grep -v -- ` + sq(" "+tag+"$") + ` "$f" > "$t" || [ $? -eq 1 ] || { rm -f "$t"; exit 5; }
+	cat "$t" > "$f"
+	rm -f "$t"
+fi
+`)
+	return b.String(), nil
+}
+
 func ensureNewline(s string) string {
 	if strings.HasSuffix(s, "\n") {
 		return s

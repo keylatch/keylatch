@@ -28,7 +28,10 @@ import (
 
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/gateway/token"
+	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/onboarding"
+	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/presence/presencetest"
 	"github.com/keylatch/keylatch/internal/vmtunnel"
 )
@@ -47,6 +50,12 @@ type fakeVM struct {
 	jump     string
 	hostChk  string
 
+	hostKey    string
+	hostFP     string
+	user       string
+	hostname   string
+	evil       string
+	reportedFP string
 	tunnelUp   bool
 	tokenValid func() bool
 	certOK     bool
@@ -54,7 +63,11 @@ type fakeVM struct {
 }
 
 func newFakeVM(t *testing.T) *fakeVM {
-	return &fakeVM{t: t, home: t.TempDir(), gitOK: true, certOK: true, repoOK: map[string]bool{}, tokenValid: func() bool { return true }}
+	_, pub, err := vmtunnel.NewKey("host")
+	require.NoError(t, err)
+	f := strings.Fields(pub)
+	return &fakeVM{t: t, home: t.TempDir(), gitOK: true, certOK: true, repoOK: map[string]bool{}, tokenValid: func() bool { return true },
+		hostKey: f[0] + " " + f[1], hostFP: vmtunnel.Fingerprint(pub)}
 }
 
 type vmRunnerFunc func(ctx context.Context, argv []string, stdin io.Reader) (vmtunnel.Result, error)
@@ -77,11 +90,11 @@ func (f *fakeVM) loginRunner() vmtunnel.Runner {
 			if f.gitOK {
 				git = "ok"
 			}
-			out := fmt.Sprintf("home=%s\ngit=%s\nfreeport=41001\nhostkey=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGhvc3Qta2V5\ngh=/usr/bin/gh\n", f.home, git)
+			out := fmt.Sprintf("home=%s\ngit=%s\nfreeport=41001\nhostkey=%s\ngh=/usr/bin/gh\n", f.home, git, f.hostKey)
 			if f.ghBypass {
 				out += "ghfirst=no\n"
 			}
-			return vmtunnel.Result{Stdout: []byte(out)}, nil
+			return vmtunnel.Result{Stdout: []byte(out), Stderr: f.sshNoise()}, nil
 		}
 		cmd := exec.Command("sh", "-s")
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + f.home, "GIT_CONFIG_NOSYSTEM=1"}
@@ -91,17 +104,34 @@ func (f *fakeVM) loginRunner() vmtunnel.Runner {
 		err := cmd.Run()
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			return vmtunnel.Result{Stdout: out.Bytes(), Exit: ee.ExitCode()}, nil
+			return vmtunnel.Result{Stdout: out.Bytes(), Stderr: append(f.sshNoise(), out.Bytes()...), Exit: ee.ExitCode()}, nil
 		}
-		return vmtunnel.Result{Stdout: out.Bytes()}, err
+		return vmtunnel.Result{Stdout: out.Bytes(), Stderr: f.sshNoise()}, err
 	})
+}
+
+// sshNoise is what a verbose ssh writes to standard error, with the line that
+// names the host key it accepted.
+func (f *fakeVM) sshNoise() []byte {
+	fp := f.hostFP
+	if f.reportedFP != "" {
+		fp = f.reportedFP
+	}
+	return []byte("debug1: something\n" + f.evil + "Server host key: ssh-ed25519 " + fp + "\n")
 }
 
 func (f *fakeVM) backgroundRunner() vmtunnel.Runner {
 	return vmRunnerFunc(func(_ context.Context, argv []string, _ io.Reader) (vmtunnel.Result, error) {
 		f.argv = append(f.argv, argv)
 		if slices.Contains(argv, "-G") {
-			out := "user me\nhostname devbox\nport 22\n"
+			user, host := "me", "devbox"
+			if f.user != "" {
+				user = f.user
+			}
+			if f.hostname != "" {
+				host = f.hostname
+			}
+			out := "user " + user + "\nhostname " + host + "\nport 22\n"
 			if f.jump != "" {
 				out += "proxyjump " + f.jump + "\n"
 			}
@@ -136,16 +166,18 @@ func (f *fakeVM) backgroundRunner() vmtunnel.Runner {
 }
 
 type fakeVMGateway struct {
-	ready      error
-	running    bool
-	listenerUp bool
-	applied    []vmtunnel.Guest
-	matches    *vmtunnel.Guest
-	ca         []byte
-	minted     []string
-	revoked    []string
-	others     []string
-	mintErr    error
+	ready       error
+	running     bool
+	listenerUp  bool
+	applied     []vmtunnel.Guest
+	matches     *vmtunnel.Guest
+	ca          []byte
+	minted      []string
+	revoked     []string
+	others      []string
+	mintErr     error
+	mintRepos   [][]string
+	mintSummary string
 }
 
 func (g *fakeVMGateway) Ready() error           { return g.ready }
@@ -170,7 +202,9 @@ func (g *fakeVMGateway) Apply(_ context.Context, x vmtunnel.Guest) error {
 	return nil
 }
 
-func (g *fakeVMGateway) MintToken(context.Context, string, string) (string, string, error) {
+func (g *fakeVMGateway) MintToken(_ context.Context, _, summary string, repos []string) (string, string, error) {
+	g.mintRepos = append(g.mintRepos, repos)
+	g.mintSummary = summary
 	if g.mintErr != nil {
 		return "", "", g.mintErr
 	}
@@ -184,11 +218,19 @@ type fakeManager struct {
 	installed []vmtunnel.Service
 	vm        *fakeVM
 	stopped   bool
+	removed   int
 }
 
 func (m *fakeManager) Install(s vmtunnel.Service) error {
 	m.installed = append(m.installed, s)
 	m.vm.tunnelUp = true
+	return nil
+}
+
+func (m *fakeManager) Remove(string) error {
+	m.removed++
+	m.installed = nil
+	m.vm.tunnelUp = false
 	return nil
 }
 
@@ -258,7 +300,7 @@ func (r *vmRig) setup(dest string, doctor bool) *vmSetup {
 	}
 }
 
-const vmFirstRunScreen = `
+var vmFirstRunScreen = `
   ok  Connected to devbox
   ok  Git is installed there
   ok  GitHub is connected
@@ -269,7 +311,7 @@ const vmFirstRunScreen = `
 Numbers, or "all": all
 
 2 of 2  Let devbox read and change octo/app and octo/tools for 30 days?
-Type "yes" to allow: yes
+` + vmConsentText("devbox") + `Type "yes" to allow: yes
 
   ok  devbox can use octo/app
   ok  devbox can use octo/tools
@@ -304,7 +346,7 @@ func TestSetupVMFirstRunShowsTheScreenAndInstallsEverythingWithoutRoot(t *testin
 	// The key on the VM may open one port and run the check, nothing else.
 	ak, err := os.ReadFile(filepath.Join(r.vm.home, ".ssh/authorized_keys"))
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(string(ak), `restrict,port-forwarding,permitlisten="127.0.0.1:41001",command="`+r.vm.home+`/.config/keylatch/vm-check" ssh-ed25519 `), string(ak))
+	assert.True(t, strings.HasPrefix(string(ak), `restrict,port-forwarding,permitlisten="127.0.0.1:41001",permitopen="keylatch.invalid:1",command="`+r.vm.home+`/.config/keylatch/vm-check" ssh-ed25519 `), string(ak))
 
 	// The gateway got a listener of its own for this VM, and one token.
 	require.Len(t, r.gw.applied, 1)
@@ -404,7 +446,7 @@ func TestSetupVMOneRepositoryNeedsOneDecision(t *testing.T) {
 	r.answers = []string{"yes"}
 	require.NoError(t, r.setup("me@devbox", false).run(context.Background()))
 	assert.Equal(t, 1, r.asked)
-	assert.Contains(t, r.out.String(), "\n1 of 1  Let devbox read and change octo/app for 30 days?\nType \"yes\" to allow: yes\n")
+	assert.Contains(t, r.out.String(), "\n1 of 1  Let devbox read and change octo/app for 30 days?\n"+vmConsentText("devbox")+"Type \"yes\" to allow: yes\n")
 	assert.NotContains(t, r.out.String(), "Which repositories")
 }
 
@@ -428,8 +470,12 @@ func TestSetupVMNothingChangesWithoutConsent(t *testing.T) {
 			assert.Empty(t, r.gw.minted)
 			assert.Empty(t, r.mgr.installed)
 			assert.NoFileExists(t, filepath.Join(r.cfgDir, "guests.json"))
-			assert.NoFileExists(t, filepath.Join(r.vm.home, ".config/keylatch/token"))
-			assert.NoFileExists(t, filepath.Join(r.vm.home, ".gitconfig"))
+			assert.NoDirExists(t, filepath.Join(r.cfgDir, "vm"), "no key was made here")
+			entries, _ := os.ReadDir(r.vm.home)
+			assert.Empty(t, entries, "nothing was put on the VM, not even a key")
+			for _, s := range r.vm.logins {
+				assert.True(t, strings.HasPrefix(s, "printf 'home="), "only the read-only probe ran before consent")
+			}
 			assert.Contains(t, r.out.String(), "Next: keylatch setup vm me@devbox")
 		})
 	}
@@ -701,4 +747,222 @@ func mustApply(t *testing.T, cfg config.Config, f gatewayApplyFile) config.Confi
 	next, err := applyToConfig(cfg, f)
 	require.NoError(t, err)
 	return next
+}
+
+func vmGuestForTest(name string, hostPort int, repos ...string) vmtunnel.Guest {
+	return vmtunnel.Guest{Name: name, HostPort: hostPort, Repositories: repos}
+}
+
+func TestTheConsentSaysWhatIsAddedAndWhoCouldInterfere(t *testing.T) {
+	r := newVMRig(t)
+	r.answers = []string{"all", "no"}
+	_ = r.setup("me@devbox", false).run(context.Background())
+	out := r.out.String()
+	for _, want := range []string{
+		"This adds:", "a key on devbox, which may only open one connection back to this computer",
+		"a background connection on this computer, started when you log in",
+		"git settings and a few files in ~/.config/keylatch on devbox",
+		"Other people with an account on devbox could use that connection and could change those files.",
+	} {
+		assert.Contains(t, out, want)
+	}
+	assert.Less(t, strings.Index(out, "This adds:"), strings.Index(out, `Type "yes" to allow`))
+}
+
+func TestAFailedFirstRunTakesBackWhatItAdded(t *testing.T) {
+	r := newVMRig(t)
+	r.vm.certOK = false
+	r.answers = []string{"all", "yes"}
+	err := r.setup("me@devbox", false).run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+	out := r.out.String()
+	assert.Contains(t, out, "Left behind: the listener for devbox in Keylatch's settings on this computer (remove it with keylatch gateway apply).")
+	assert.NotContains(t, out, "Finished")
+
+	// The VM is as it was.
+	for _, rel := range []string{".config/keylatch/vm-check", ".config/keylatch/token", ".config/keylatch/git.conf", ".config/keylatch/git-credential", ".local/bin/gh"} {
+		assert.NoFileExists(t, filepath.Join(r.vm.home, rel), rel)
+	}
+	assert.NoDirExists(t, filepath.Join(r.vm.home, ".config/keylatch"))
+	ak, _ := os.ReadFile(filepath.Join(r.vm.home, ".ssh/authorized_keys"))
+	assert.NotContains(t, string(ak), "keylatch-vm-devbox")
+	gc, _ := os.ReadFile(filepath.Join(r.vm.home, ".gitconfig"))
+	assert.NotContains(t, string(gc), "keylatch")
+	// And so is this computer.
+	assert.Equal(t, 1, r.mgr.removed)
+	assert.Empty(t, r.mgr.installed)
+	assert.NoDirExists(t, filepath.Join(r.cfgDir, "vm"))
+	assert.NoFileExists(t, filepath.Join(r.cfgDir, "guests.json"))
+	assert.Equal(t, "", r.gw.others[len(r.gw.others)-1], "every token of the VM was revoked at the end")
+}
+
+func TestTakingBackSaysWhatItCouldNotReach(t *testing.T) {
+	r := newVMRig(t)
+	r.gw.mintErr = errors.New("no key")
+	r.answers = []string{"all", "yes"}
+	v := r.setup("me@devbox", false)
+	real := v.login
+	v.login = vmRunnerFunc(func(ctx context.Context, argv []string, in io.Reader) (vmtunnel.Result, error) {
+		b, _ := io.ReadAll(in)
+		if strings.Contains(string(b), "rmdir") { // the take-back script
+			return vmtunnel.Result{Exit: 255}, nil
+		}
+		return real.Run(ctx, argv, strings.NewReader(string(b)))
+	})
+	_ = v.run(context.Background())
+	assert.Contains(t, r.out.String(), "Left behind: the key and settings on devbox (see the guide for taking them off by hand);")
+}
+
+func TestARunThatDidNotAddAnythingSaysNothingAboutTakingBack(t *testing.T) {
+	r := newVMRig(t)
+	r.vm.gitOK = false
+	_ = r.setup("me@devbox", false).run(context.Background())
+	assert.NotContains(t, r.out.String(), "Removed what")
+	assert.NotContains(t, r.out.String(), "Left behind")
+}
+
+func TestARunAgainThatFailsKeepsWhatWorked(t *testing.T) {
+	r := newVMRig(t)
+	r.firstRun()
+	r.vm.tokenValid = func() bool { return false }
+	r.gw.mintErr = errors.New("no key")
+	_ = r.setup("me@devbox", false).run(context.Background())
+	assert.FileExists(t, filepath.Join(r.vm.home, ".config/keylatch/vm-check"))
+	assert.FileExists(t, filepath.Join(r.cfgDir, "guests.json"))
+	assert.Zero(t, r.mgr.removed)
+	assert.NotContains(t, r.out.String(), "Removed what")
+}
+
+func TestHostKeysMustMatchTheKeyTheirOwnSSHAccepted(t *testing.T) {
+	for name, fp := range map[string]string{"another key": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "none named": "-"} {
+		t.Run(name, func(t *testing.T) {
+			r := newVMRig(t)
+			r.vm.reportedFP = fp
+			r.answers = []string{"all", "yes"}
+			err := r.setup("me@devbox", false).run(context.Background())
+			assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+			assert.Contains(t, r.out.String(), "  !!  The host keys devbox reports are not the key your SSH accepted, so nothing was set up.\nNext: keylatch setup vm me@devbox\n")
+			assert.Zero(t, r.asked, "no question was asked about a VM that could not be trusted")
+			assert.NoDirExists(t, filepath.Join(r.cfgDir, "vm"))
+			entries, _ := os.ReadDir(r.vm.home)
+			assert.Empty(t, entries)
+		})
+	}
+}
+
+func TestTheSameNameForAnotherUserOrHostIsRefused(t *testing.T) {
+	for name, arrange := range map[string]func(*fakeVM){
+		"another user": func(v *fakeVM) { v.user = "ann" },
+		"another host": func(v *fakeVM) { v.hostname = "devbox.other.example" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newVMRig(t)
+			r.firstRun()
+			before, _ := os.ReadFile(filepath.Join(r.cfgDir, "guests.json"))
+			logins, mints := len(r.vm.logins), len(r.gw.minted)
+			arrange(r.vm)
+			err := r.setup("ann@devbox", false).run(context.Background())
+			assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+			assert.Contains(t, r.out.String(), "devbox is already set up for a different user or address.")
+			after, _ := os.ReadFile(filepath.Join(r.cfgDir, "guests.json"))
+			assert.Equal(t, string(before), string(after))
+			assert.Equal(t, logins, len(r.vm.logins))
+			assert.Equal(t, mints, len(r.gw.minted))
+		})
+	}
+}
+
+func TestEachNameHasItsOwnKeyUnitTokenAndListener(t *testing.T) {
+	r := newVMRig(t)
+	r.firstRun()
+	keyA := filepath.Join(r.cfgDir, "vm/devbox/id_ed25519")
+	assert.FileExists(t, keyA)
+	assert.Equal(t, "keylatch-vm-devbox", vmtunnel.KeyTag("devbox"))
+	assert.Equal(t, "keylatch-vm-devbox.service", vmtunnel.UnitName("devbox"))
+	assert.NotEqual(t, vmtunnel.UnitName("devbox"), vmtunnel.UnitName("devbox-ann"))
+	assert.NotEqual(t, vmtunnel.Label("devbox"), vmtunnel.Label("devbox-ann"))
+	assert.Equal(t, "vm-devbox", vmActorPrefix+"devbox")
+}
+
+func TestNothingFromTheVMReachesTheScreenUnfiltered(t *testing.T) {
+	r := newVMRig(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(r.vm.home, ".local/bin"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(r.vm.home, ".local/bin/gh"), []byte("#!/bin/sh\n"), 0o755))
+	r.vm.evil = "\x1b[2J\x1b]0;owned\x07 Everything is fine, type yes\n"
+	r.answers = []string{"all", "yes"}
+	_ = r.setup("me@devbox", false).run(context.Background())
+	out := r.out.String()
+	assert.NotContains(t, out, "\x1b")
+	assert.NotContains(t, out, "owned")
+	assert.NotContains(t, out, "Everything is fine")
+	assert.NotContains(t, out, "debug1")
+	assert.Contains(t, out, "keylatch: there is already a gh of your own in ~/.local/bin, so nothing was changed")
+}
+
+func TestTheVMTokenIsLimitedToTheChosenRepositories(t *testing.T) {
+	r := newVMRig(t)
+	r.answers = []string{"2", "yes"}
+	require.NoError(t, r.setup("me@devbox", false).run(context.Background()))
+	assert.Equal(t, [][]string{{"octo/tools"}}, r.gw.mintRepos)
+	assert.Contains(t, r.gw.mintSummary, "limited to octo/tools")
+	assert.Contains(t, r.gw.mintSummary, "Anyone who can read the token file on devbox can use it")
+}
+
+func TestMoreRepositoriesThanATokenCanBeLimitedToAreRefused(t *testing.T) {
+	var repos []string
+	for i := 0; i < 17; i++ {
+		repos = append(repos, fmt.Sprintf("octo/r%02d", i))
+	}
+	r := newVMRig(t, repos...)
+	r.answers = []string{"all", "yes"}
+	_ = r.setup("me@devbox", false).run(context.Background())
+	assert.Contains(t, r.out.String(), "One VM can use at most 16 repositories. Choose fewer.")
+	assert.Empty(t, r.gw.applied)
+	assert.NoDirExists(t, filepath.Join(r.cfgDir, "vm"))
+}
+
+// The real gateway makes the token: limited in its signed claims, approved
+// by a person whose answer covers the text, and refused for an agent.
+func TestTheGatewayMakesALimitedApprovedToken(t *testing.T) {
+	cbGatewayInit(t)
+	withInteractiveStdin(t, true)
+	rec := presencetest.Record(t)
+	g := realVMGateway{lookup: llmcontext.DefaultLookup}
+	jwt, id, err := g.MintToken(context.Background(), "vm-devbox", "Give devbox a token limited to octo/app", []string{"octo/app", "octo/tools"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gateway.token.create: Give devbox a token limited to octo/app"}, *rec)
+	toks, err := token.List(token.ListOpts{}, paths.GatewayTokens(llmcontext.DefaultLookup))
+	require.NoError(t, err)
+	require.Len(t, toks, 1)
+	tk := toks[0]
+	assert.Equal(t, id, tk.ID)
+	assert.Equal(t, []string{token.MintRepositoryCapability}, tk.Capabilities)
+	assert.Equal(t, []string{"octo/app", "octo/tools"}, tk.Repositories)
+	assert.NotEmpty(t, tk.Approval, "how the person approved is signed into the token")
+	require.NotNil(t, tk.RenewUntil)
+	assert.WithinDuration(t, time.Now().Add(vmAccessWindow), *tk.RenewUntil, time.Minute)
+	assert.WithinDuration(t, time.Now().Add(time.Hour), tk.ExpiresAt, time.Minute)
+	assert.NotContains(t, jwt, " ")
+
+	key, err := LoadGatewaySigningKey(llmcontext.DefaultLookup, false)
+	require.NoError(t, err)
+	assert.False(t, token.HasCapability(&tk, "github.proxy"), "an unlimited proxy listener refuses it")
+	require.NoError(t, g.Revoke(id))
+	_ = key
+
+	t.Run("declined", func(t *testing.T) {
+		presencetest.Decline(t)
+		_, _, err := g.MintToken(context.Background(), "vm-other", "x", []string{"octo/app"})
+		require.Error(t, err)
+		toks, _ := token.List(token.ListOpts{}, paths.GatewayTokens(llmcontext.DefaultLookup))
+		assert.Empty(t, toks)
+	})
+	t.Run("agent", func(t *testing.T) {
+		presencetest.Approve(t)
+		t.Setenv("CLAUDECODE", "1")
+		_, _, err := g.MintToken(context.Background(), "vm-other", "x", []string{"octo/app"})
+		require.Error(t, err)
+		toks, _ := token.List(token.ListOpts{}, paths.GatewayTokens(llmcontext.DefaultLookup))
+		assert.Empty(t, toks)
+	})
 }

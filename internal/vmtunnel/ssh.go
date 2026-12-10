@@ -86,7 +86,7 @@ func InteractiveArgs(ssh string, d Dest) ([]string, error) {
 		return nil, ErrDestination
 	}
 	return []string{ssh, "-a", "-x", "-T",
-		"-oForwardAgent=no", "-oClearAllForwardings=yes", "-oConnectTimeout=20",
+		"-oForwardAgent=no", "-oClearAllForwardings=yes", "-oConnectTimeout=20", "-oLogLevel=DEBUG1",
 		"--", d.String(), "sh -s"}, nil
 }
 
@@ -154,8 +154,9 @@ var pubKeyRE = regexp.MustCompile(`^(ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)
 
 // AuthorizedLine is the authorized_keys entry for the dedicated key. The key
 // may forward one port on the VM's loopback and run one script that only
-// reports; "restrict" turns off everything else, the forced command is why a
-// shell is not available, and no client option can change either.
+// reports; "restrict" turns off everything else, permitopen="keylatch.invalid:1" refuses
+// forwards from the VM's side into this computer's network, the forced command
+// is why a shell is not available, and no client option can change any of it.
 func AuthorizedLine(pub, name string, guestPort int, checkScript string) (string, error) {
 	fields := strings.Fields(pub)
 	if len(fields) < 2 || !pubKeyRE.MatchString(fields[0]+" "+fields[1]) {
@@ -164,7 +165,7 @@ func AuthorizedLine(pub, name string, guestPort int, checkScript string) (string
 	if !ValidName(name) || guestPort < 1 || guestPort > 65535 || !safePath(checkScript) {
 		return "", errors.New("the key restrictions are not valid")
 	}
-	return fmt.Sprintf(`restrict,port-forwarding,permitlisten="127.0.0.1:%d",command="%s" %s %s %s`,
+	return fmt.Sprintf(`restrict,port-forwarding,permitlisten="127.0.0.1:%d",permitopen="keylatch.invalid:1",command="%s" %s %s %s`,
 		guestPort, checkScript, fields[0], fields[1], KeyTag(name)), nil
 }
 

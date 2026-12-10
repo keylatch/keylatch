@@ -135,6 +135,9 @@ var (
 	ErrVMTokenRejected     = newError("vm_token_rejected", "{name} was turned away: its token has expired or was revoked.", "keylatch setup vm <destination>")
 	ErrVMCertificate       = newError("vm_certificate", "{name} does not trust the Keylatch certificate.", "keylatch setup vm <destination>")
 	ErrVMRepository        = newError("vm_repository", "{name} cannot use {repository}.", "keylatch setup vm <destination>")
+	ErrVMHostKey           = newError("vm_host_key", "The host keys {name} reports are not the key your SSH accepted, so nothing was set up.", "keylatch setup vm <destination>")
+	ErrVMTooMany           = newError("vm_too_many", "One VM can use at most 16 repositories. Choose fewer.", "keylatch setup vm <destination>")
+	ErrVMNameTaken         = newError("vm_name_taken", "A VM called {name} is already set up for a different user or address. Give this one another name, for example with a Host entry in your SSH settings.", "keylatch setup vm <destination>")
 	ErrVMServiceFailed     = newError("vm_service_failed", "The background connection to {name} could not be started.", "keylatch setup vm <destination>")
 	ErrSbxMissing          = newError("sbx_missing", "Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again.", "keylatch setup sbx <sandbox>")
 	ErrSbxNotFound         = newError("sbx_sandbox_not_found", "There is no sandbox with that name.", "keylatch setup sbx <sandbox>")
@@ -168,7 +171,7 @@ func Catalogue() []*NextStepError {
 		ErrVMDestination, ErrVMLocked, ErrVMUnreachable, ErrVMJumpHost, ErrVMHostChecks, ErrVMNoGit,
 		ErrVMKeyRefused, ErrVMInstallFailed, ErrVMNoPort, ErrVMChoice, ErrVMNotApproved, ErrVMNotSetUp,
 		ErrVMListenerDown, ErrVMTunnelDown, ErrVMNoReach, ErrVMTokenRejected, ErrVMCertificate,
-		ErrVMRepository, ErrVMServiceFailed,
+		ErrVMRepository, ErrVMServiceFailed, ErrVMHostKey, ErrVMTooMany, ErrVMNameTaken,
 		ErrSbxMissing, ErrSbxNotFound, ErrSbxUnsupported, ErrSbxChoiceInvalid, ErrSbxNotApproved,
 		ErrSbxPassMissing, ErrSbxCallers, ErrSbxPolicy, ErrSbxRegisterFailed, ErrSbxNotReached,
 	}

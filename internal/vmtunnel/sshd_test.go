@@ -26,6 +26,8 @@ type sshdRig struct {
 	sshdPort   int
 	authorized string
 	hostPub    string
+	// loginKey is a key without restrictions, standing for the person's own.
+	loginKey string
 }
 
 func freePort(t *testing.T) int {
@@ -117,7 +119,10 @@ SetEnv HOME=%s
 	checkPath, _ := CheckScriptPath(home)
 	line, err := AuthorizedLine(pub, "devbox", guestPort, checkPath)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(r.authorized, []byte(line+"\n"), 0o600))
+	r.loginKey = filepath.Join(dir, "login_ed25519")
+	loginPub, err := LoadOrCreateKey(r.loginKey, "login")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(r.authorized, []byte(line+"\n"+loginPub+"\n"), 0o600))
 
 	target := Target{User: u.Username, Host: "127.0.0.1", Port: r.sshdPort}
 	known, err := KnownHosts(target, []string{r.hostPub})
@@ -205,10 +210,84 @@ func TestTunnelForwardsOnlyTheOnePort(t *testing.T) {
 		return line == "listener\n"
 	}, 10*time.Second, 100*time.Millisecond, "the VM's loopback port reaches the listener")
 
+	// A forward from the VM's side into this computer's network is refused:
+	// the key line allows only a destination that cannot exist.
+	localPort := freePort(t)
+	lArgs := append(r.link.base(), "-N", "-L", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", localPort, hostPort), "--", r.link.Host)
+	lctx, lcancel := context.WithCancel(context.Background())
+	lt := exec.CommandContext(lctx, lArgs[0], lArgs[1:]...)
+	require.NoError(t, lt.Start())
+	t.Cleanup(func() { lcancel(); _ = lt.Wait() })
+	require.Eventually(t, func() bool {
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", localPort), time.Second)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	}, 10*time.Second, 100*time.Millisecond, "the client's own listener is up")
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", localPort), time.Second)
+	require.NoError(t, err)
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	line, _ := bufio.NewReader(c).ReadString('\n')
+	_ = c.Close()
+	assert.NotEqual(t, "listener\n", line, "the VM must not open a path into this computer")
+
 	// The key may open no other port, so an ssh that insists on one fails.
 	other := freePort(t)
 	base := r.link.TunnelArgs(other, hostPort)
 	res, err := ExecRunner{}.Run(context.Background(), base, nil)
 	require.NoError(t, err)
 	assert.NotZero(t, res.Exit, "another remote port is refused")
+}
+
+// The person's own connection, with the options the install adds, against a
+// real sshd: the verbose output names the host key ssh accepted, scripts run
+// as sh -s with nothing but their standard input, and what the VM prints on
+// standard error reaches the screen only through SafeStderr.
+func TestInteractiveConnectionNamesTheAcceptedHostKeyAndRunsScripts(t *testing.T) {
+	r := newSSHDRig(t, freePort(t))
+	d := Dest{User: r.link.User, Host: "127.0.0.1"}
+	args, err := InteractiveArgs(r.link.SSH, d)
+	require.NoError(t, err)
+	opts := []string{"-F", "/dev/null", "-i", r.loginKey, "-p", fmt.Sprint(r.sshdPort), "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oBatchMode=yes",
+		"-oUserKnownHostsFile=" + r.link.KnownHosts, "-oGlobalKnownHostsFile=/dev/null"}
+	args = append(append([]string{args[0]}, opts...), args[1:]...)
+
+	run := func(script string) Result {
+		res, err := ExecRunner{}.Run(context.Background(), args, strings.NewReader(script))
+		require.NoError(t, err)
+		return res
+	}
+	res := run("echo 'keylatch: hello'\necho \"nasty \x1b[31mred\" >&2\necho 'keylatch: from the VM \x1b[2Jcleared' >&2\n")
+	assert.Equal(t, Fingerprint(r.hostPub), AcceptedHostKey(res.Stderr), "the key ssh accepted is named: "+string(res.Stderr))
+	assert.Equal(t, []string{"keylatch: from the VM [2Jcleared"}, SafeStderr(res.Stderr), "only our own prefix passes, without control characters")
+
+	// The probe's host keys are checked against it.
+	probeScript, err := ProbeScript([]int{41001})
+	require.NoError(t, err)
+	p, err := ParseProbe(run(probeScript).Stdout, []int{41001})
+	require.NoError(t, err)
+	assert.NotEmpty(t, p.Home)
+	assert.Empty(t, AcceptedKeys([]string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKb1DqBoQc0hZJSDLRjQ3C3ZB"}, Fingerprint(r.hostPub)))
+	assert.Equal(t, []string{r.hostPub}, AcceptedKeys([]string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKb1DqBoQc0hZJSDLRjQ3C3ZB", r.hostPub}, Fingerprint(r.hostPub)))
+
+	// The install and its removal, over the real connection. The script stops
+	// at its own home check if sshd did not give the session the temporary
+	// home, so the person's real home is never touched.
+	cfg := guestConfig(t, r.home)
+	check, _ := CheckScript(cfg)
+	install, err := InstallScript(cfg, check)
+	require.NoError(t, err)
+	if res := run(install); res.Exit == 3 {
+		t.Skip("sshd did not give the session the temporary home")
+	} else {
+		require.Equal(t, 0, res.Exit, string(res.Stdout)+string(res.Stderr))
+	}
+	assert.FileExists(t, filepath.Join(r.home, ".config/keylatch/vm-check"))
+	un, err := UninstallScript(r.home, "devbox")
+	require.NoError(t, err)
+	require.Equal(t, 0, run(un).Exit)
+	assert.NoFileExists(t, filepath.Join(r.home, ".config/keylatch/vm-check"))
+	assert.NoFileExists(t, filepath.Join(r.home, ".local/bin/gh"))
 }

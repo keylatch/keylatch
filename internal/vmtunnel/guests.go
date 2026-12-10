@@ -117,6 +117,36 @@ func (s Store) All() ([]Guest, error) {
 	return f.Guests, nil
 }
 
+// Remove forgets the guest called name.
+func (s Store) Remove(name string) error {
+	f, err := s.load()
+	if err != nil {
+		return err
+	}
+	f.Guests = slices.DeleteFunc(f.Guests, func(x Guest) bool { return x.Name == name })
+	if len(f.Guests) == 0 {
+		if err := os.Remove(s.Path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WritePrivate(s.Path(), append(b, '\n'))
+}
+
+// RemoveFiles deletes the key and the host keys of a VM.
+func (s Store) RemoveFiles(name string) error {
+	dir := filepath.Dir(s.KeyPath(name))
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Dir(dir)) // only when empty
+	return nil
+}
+
 // Put adds the guest or replaces the one of the same name. The file is mode
 // 0600 in a 0700 directory.
 func (s Store) Put(g Guest) error {
