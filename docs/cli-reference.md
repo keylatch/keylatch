@@ -1039,7 +1039,7 @@ Examples:
 ```
 keylatch gateway up
 keylatch gateway status
-keylatch gateway token create ci-bot --ttl 8h
+keylatch gateway token create ci-bot --ttl 1h
 ```
 
 #### `keylatch gateway apply`
@@ -1266,7 +1266,7 @@ capabilities given with --allow, nothing else; the gateway checks it on every re
 Examples:
 
 ```
-keylatch gateway token create ci-bot --ttl 8h --renewable-for 720h --out token
+keylatch gateway token create ci-bot --ttl 1h --renewable-for 720h --out token
 keylatch gateway token list
 keylatch gateway token revoke ci-bot --all
 ```

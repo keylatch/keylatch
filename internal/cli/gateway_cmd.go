@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
-	"github.com/keylatch/keylatch/internal/config"
 	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway"
@@ -236,12 +235,17 @@ func newGatewayUpCmd() *cobra.Command {
 			env := llmcontext.DefaultLookup
 
 			// The operator config (written by `gateway apply`) is the source of
-			// truth. An unreadable config leaves the defaults: the gateway then
-			// binds loopback and serves no proxy, never more.
+			// truth. A missing file leaves the defaults; one that exists but
+			// cannot be read or decoded stops the gateway, which would
+			// otherwise run on a loopback listener and no backend.
 			opCfg, cfgErr := mintPolicyConfig()
 			if cfgErr != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "gateway: the operator config is not used: %v\n", cfgErr)
-				opCfg = config.Config{}
+				opPath := "the operator config"
+				if home, herr := operatorHome(); herr == nil {
+					opPath = paths.DefaultConfig(home)
+					cfgErr = describeConfigError(opPath, cfgErr)
+				}
+				return NewUsageError("gateway up: %s cannot be used: %v", opPath, cfgErr)
 			}
 			cfgSettings := settingsFromConfig(opCfg)
 			var listenAddr string
@@ -418,7 +422,10 @@ func newGatewayUpCmd() *cobra.Command {
 			// The gateway's job is to inject the provider credential into the
 			// upstream request; without a vault it would forward requests
 			// unauthenticated, so an unusable backend is fatal here.
-			cliCfg := loadCLIConfig(c)
+			cliCfg, cliCfgErr := loadGatewayConfig()
+			if cliCfgErr != nil {
+				return NewUsageError("gateway up: %v", cliCfgErr)
+			}
 			var maxBody int64
 			if cliCfg.Gateway != nil {
 				maxBody = cliCfg.Gateway.MaxBody

@@ -44,6 +44,9 @@ func newTestCmd() *cobra.Command {
 			fmt.Fprintf(c.OutOrStdout(), "Status: %s (duration: %s)\n",
 				result.Status, result.Duration)
 
+			if result.Cause != "" {
+				fmt.Fprintf(c.OutOrStdout(), "Cause: %s\n", result.Cause)
+			}
 			if result.Status != connections.TestStatusConnected {
 				return reported(exitcode.UserError, nil)
 			}

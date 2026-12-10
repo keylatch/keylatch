@@ -473,7 +473,15 @@ func (r *setupRun) finish(failure error) error {
 	}
 	if failure == nil {
 		r.say("")
-		r.say("You're set up! Docs: %s", docsURL)
+		if r.flow.StateOf(onboarding.StepTry).Status == onboarding.StatusDone {
+			r.say("You're set up! Docs: %s", docsURL)
+		} else {
+			r.say("Setup is done, but nothing has been tested yet.")
+			if r.result.Try != "" {
+				r.say("Try it: %s", r.result.Try)
+			}
+			r.say("Docs: %s", docsURL)
+		}
 		return nil
 	}
 	return withExitCode(setupExitCode(failure), failure)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -417,10 +419,13 @@ func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string
 		ctx = audit.WithEmitter(ctx, p.Audit)
 		strategy, err := gateway.NewGitHubAppStrategy(ctx, p.Vault, opts, inst.Repos[0])
 		if err != nil {
+			logMintFailure(p.Connection, host, inst, mintKeyUnreadable, 0)
 			return "", time.Time{}, errors.New("the GitHub App credential is not available")
 		}
 		tok, err := strategy.MintScopedRepos(ctx, strategies.GitHubAppReposScope{Repositories: inst.Repos, Permissions: inst.Perms}, maxLife)
 		if err != nil {
+			kind, status := classifyMintError(err)
+			logMintFailure(p.Connection, host, inst, kind, status)
 			return "", time.Time{}, errors.New("GitHub did not issue a matching token")
 		}
 		defer tok.Zero()
@@ -468,6 +473,72 @@ func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string
 	return inj, nil
 }
 
+// Why a proxy mint failed, for the host log. The guest only sees 503
+// credential_unavailable.
+const (
+	mintKeyUnreadable  = "key_unreadable"
+	mintGitHubRefused  = "github_refused"
+	mintReplyMismatch  = "reply_mismatch"
+	mintGitHubNoAnswer = "github_unreachable"
+)
+
+var mintLog proxy.LogLimiter
+
+// classifyMintError names the cause of a failed token request. It reads the
+// error's type, never its text, which could carry what GitHub answered.
+func classifyMintError(err error) (kind string, status int) {
+	var refused *strategies.GitHubRefusedError
+	switch {
+	case errors.As(err, &refused):
+		return mintGitHubRefused, refused.Status
+	case errors.Is(err, strategies.ErrScopeMismatch):
+		return mintReplyMismatch, 0
+	default:
+		return mintGitHubNoAnswer, 0
+	}
+}
+
+// mintFix tells the operator what to do about each failure.
+func mintFix(kind string, status int) string {
+	switch kind {
+	case mintKeyUnreadable:
+		return "the App id, private key or installation id of the connection cannot be read from the backend: run `keylatch connection test github-app` and `keylatch gateway status --check-backend`, then re-add the connection if a field is missing"
+	case mintReplyMismatch:
+		return "GitHub issued a token for other repositories or permissions than requested, and it was revoked: check the installation's repositories and permissions against the App's settings"
+	case mintGitHubNoAnswer:
+		return "GitHub could not be reached or answered with something unreadable: check the host's network and DNS"
+	}
+	switch status {
+	case http.StatusUnauthorized:
+		return "GitHub did not accept the App's credentials: check the app_id and that the private key is a current key of the App"
+	case http.StatusForbidden:
+		return "the App may not create this token: check that the App is not suspended and has the requested permissions"
+	case http.StatusNotFound:
+		return "GitHub does not know this installation id: check installation_<owner> of the connection and that the App is installed on the account"
+	case http.StatusUnprocessableEntity:
+		return "a repository listed for this installation does not exist or the App is not installed on it: fix the repositories of the installation, or install the App on them"
+	}
+	return "see the HTTP status; check the App's settings on GitHub"
+}
+
+// logMintFailure writes one value-free line on the host: never a key, token,
+// reference or anything GitHub answered. It is rate-limited per installation
+// and cause so a guest that retries cannot flood the log.
+func logMintFailure(connection, host string, inst installationResolved, kind string, status int) {
+	if !mintLog.Allow(connection + "|" + host + "|" + inst.Owner + "|" + kind + "|" + strconv.Itoa(status)) {
+		return
+	}
+	attrs := []any{
+		"cause", kind, "connection", connection, "owner", inst.Owner, "host", host,
+		"repositories", strings.Join(inst.Repos, ","),
+	}
+	if status != 0 {
+		attrs = append(attrs, "http_status", status)
+	}
+	attrs = append(attrs, "fix", mintFix(kind, status))
+	slog.Error("github proxy could not mint an installation token; guests get 503 credential_unavailable", attrs...)
+}
+
 type proxyListener struct{ Addr, Connection string }
 
 // parseProxyListeners splits repeated --proxy-listen <addr>=<connection>
@@ -511,7 +582,7 @@ host (mode 0600) and is never printed. The certificate is name-constrained to th
 hosts of the configured proxy.github entries (and their subdomains), so trusting it does not
 let the proxy vouch for any other site.
 
-In the guest, for example: keylatch gateway status > /usr/local/share/ca-certificates/keylatch-proxy.crt && update-ca-certificates`,
+On the host, "keylatch gateway status --json | jq -r .proxy_ca_pem" prints it; in the guest, install it as /usr/local/share/ca-certificates/keylatch-proxy.crt and run update-ca-certificates.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			cfg, err := mintPolicyConfig()

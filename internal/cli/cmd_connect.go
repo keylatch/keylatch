@@ -350,6 +350,9 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 				if reason == "" {
 					reason = "unknown error"
 				}
+				if testResult.Cause != "" {
+					reason += " (" + testResult.Cause + ")"
+				}
 				if rollbackErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "x %s — credential stored but rollback failed: %v\n", provider, rollbackErr)
 				} else {
