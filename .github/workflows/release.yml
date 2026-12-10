@@ -173,6 +173,9 @@ jobs:
       require-signing: true
       signing-environment: desktop-signing
 
+  # GitHub skips a job without a status function in its if when any job before
+  # it was skipped, however far back. windows-cli and verify-darwin are skipped
+  # while their switch is off, so every job from here on says when it runs.
   build-cli:
     needs: [test, darwin-cli, windows-cli]
     # windows-cli is skipped, not failed, when its switch is off. When the
@@ -259,6 +262,7 @@ jobs:
 
   sbom:
     needs: build-cli
+    if: ${{ !cancelled() && needs.build-cli.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -294,7 +298,7 @@ jobs:
   # then needs it.
   verify-darwin:
     needs: [build-cli, darwin-cli]
-    if: ${{ vars.RELEASE_MACOS_SIGNED == 'true' }}
+    if: ${{ !cancelled() && needs.build-cli.result == 'success' && needs.darwin-cli.result == 'success' && vars.RELEASE_MACOS_SIGNED == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 30
     environment: desktop-signing # reads the APPLE_TEAM_ID variable
@@ -357,6 +361,7 @@ jobs:
 
   release-checks:
     needs: build-cli
+    if: ${{ !cancelled() && needs.build-cli.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -391,6 +396,7 @@ jobs:
 
   provenance:
     needs: provenance-subjects
+    if: ${{ !cancelled() && needs.provenance-subjects.result == 'success' }}
     permissions:
       id-token: write
       contents: write
@@ -404,6 +410,7 @@ jobs:
 
   cosign-sign:
     needs: [build-cli, sbom]
+    if: ${{ !cancelled() && needs.build-cli.result == 'success' && needs.sbom.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -451,6 +458,7 @@ jobs:
     # and only after both pass creates the user-facing :{version} and :latest
     # tags from them, then signs and attests the resulting digest.
     needs: [build-cli]
+    if: ${{ !cancelled() && needs.build-cli.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -595,6 +603,7 @@ jobs:
 
   manifest:
     needs: [build-cli, sbom, cosign-sign]
+    if: ${{ !cancelled() && needs.build-cli.result == 'success' && needs.sbom.result == 'success' && needs.cosign-sign.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -870,6 +879,7 @@ jobs:
   # Every published release, rc tags included, is installed the way users do.
   install-smoke:
     needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     permissions:
       contents: read
     uses: ./.github/workflows/install-smoke.yml
@@ -880,7 +890,7 @@ jobs:
   # Keylatch.Keylatch starts before the final tag.
   winget-rc:
     needs: publish
-    if: ${{ contains(github.ref_name, '-rc.') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && contains(github.ref_name, '-rc.') }}
     permissions:
       contents: read
     uses: ./.github/workflows/publish-packages.yml
@@ -892,7 +902,7 @@ jobs:
 
   package-managers:
     needs: publish
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
     permissions:
       contents: read
     uses: ./.github/workflows/publish-packages.yml
@@ -905,7 +915,7 @@ jobs:
   release-checklist:
     needs: publish
     runs-on: ubuntu-latest
-    if: ${{ needs.publish.result == 'success' }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     timeout-minutes: 10
     permissions:
       contents: read
