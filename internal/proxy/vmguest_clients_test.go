@@ -1,13 +1,16 @@
 package proxy_test
 
 import (
+	"fmt"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/vmguest"
+	"github.com/keylatch/keylatch/internal/vmtunnel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,8 +31,7 @@ func TestRealGitAndGhWithGuestFiles(t *testing.T) {
 	if gh, ok := lookPath("gh"); ok {
 		cfg.GHPath = gh
 	}
-	require.NoError(t, vmguest.Apply(cfg))
-	require.NoError(t, vmguest.SetToken(guest, strings.NewReader(realProxyTk)))
+	installGuest(t, cfg, realProxyTk)
 
 	// Only HOME is set: git finds its settings in ~/.gitconfig, as for a user.
 	env := []string{"PATH=" + filepath.Join(guest, ".local/bin") + ":" + os.Getenv("PATH"), "HOME=" + guest, "GIT_CONFIG_NOSYSTEM=1",
@@ -138,23 +140,74 @@ func TestRealGitAndGhWithGuestFiles(t *testing.T) {
 		noSecretsIn(t, "proxy log", e.logs.String())
 	})
 
-	t.Run("undo_leaves_nothing_and_git_stops_using_the_proxy", func(t *testing.T) {
-		require.NoError(t, vmguest.Remove(guest))
-		// gh keeps its own state under ~/.local/state; everything of ours is gone.
-		var left []string
-		require.NoError(t, filepath.WalkDir(guest, func(p string, d os.DirEntry, err error) error {
-			rel, _ := filepath.Rel(guest, p)
-			if err == nil && rel != "." && !strings.HasPrefix(rel, ".local") {
-				left = append(left, rel)
-			}
-			return err
-		}))
-		assert.Empty(t, left)
-		before := e.relay.conns.Load()
-		res := gitRun(work, "ls-remote", "https://github.com/acme/widgets.git")
-		require.Error(t, res.err)
-		assert.Equal(t, before, e.relay.conns.Load(), "the listener is no longer used")
+	t.Run("install_twice_changes_nothing", func(t *testing.T) {
+		before := snapshot(t, guest)
+		installGuest(t, cfg, realProxyTk)
+		assert.Equal(t, before, snapshot(t, guest))
 	})
+	t.Run("check_script_tells_what_works_and_what_does_not", func(t *testing.T) {
+		cfg := cfg
+		cfg.Repositories = []string{"acme/widgets", "acme/secret", "globex/gadgets"}
+		script, err := vmtunnel.CheckScript(cfg)
+		require.NoError(t, err)
+		checkPath := filepath.Join(guest, ".config/keylatch/vm-check")
+		require.NoError(t, os.WriteFile(checkPath, []byte(script), 0o700))
+		out := run(t, work, env, checkPath)
+		require.NoError(t, out.err, out.all())
+		c := vmtunnel.ParseCheck([]byte(out.stdout))
+		assert.True(t, c.Git && c.Files && c.TokenFile && c.Reach && c.Token && c.Cert, out.stdout)
+		assert.Equal(t, map[string]bool{"acme/widgets": true, "acme/secret": false, "globex/gadgets": true}, c.Repos)
+		assert.NotContains(t, out.all(), realProxyTk)
+
+		// A token the listener does not know is turned away, and the
+		// certificate is only blamed when it is the problem.
+		require.NoError(t, os.WriteFile(filepath.Join(guest, ".config/keylatch/token"), []byte("not-the-token\n"), 0o600))
+		c = vmtunnel.ParseCheck([]byte(run(t, work, env, checkPath).stdout))
+		assert.True(t, c.Reach)
+		assert.False(t, c.Token)
+		assert.False(t, c.Repos["acme/widgets"])
+		require.NoError(t, os.WriteFile(filepath.Join(guest, ".config/keylatch/token"), []byte(realProxyTk+"\n"), 0o600))
+
+		require.NoError(t, os.WriteFile(filepath.Join(guest, ".config/keylatch/proxy-ca.pem"), mustRead(t, e.caPath)[:0], 0o644))
+		c = vmtunnel.ParseCheck([]byte(run(t, work, env, checkPath).stdout))
+		assert.True(t, c.Reach && c.Token)
+		assert.False(t, c.Cert, "a certificate the VM does not trust")
+	})
+
+}
+
+// installGuest runs the install and token scripts the way ssh does: as sh,
+// with the script on standard input and only HOME and PATH in the environment.
+func installGuest(t *testing.T, cfg vmguest.Config, tok string) {
+	t.Helper()
+	check, err := vmtunnel.CheckScript(cfg)
+	require.NoError(t, err)
+	install, err := vmtunnel.InstallScript(cfg, check)
+	require.NoError(t, err)
+	tokenScript, err := vmtunnel.TokenScript(cfg.Home, tok)
+	require.NoError(t, err)
+	for _, sc := range []string{install, tokenScript} {
+		cmd := exec.Command("sh", "-s")
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + cfg.Home, "GIT_CONFIG_NOSYSTEM=1"}
+		cmd.Stdin = strings.NewReader(sc)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+}
+
+func snapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	require.NoError(t, filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.Contains(p, "/.local/state") {
+			return err
+		}
+		b, rerr := os.ReadFile(p)
+		fi, _ := d.Info()
+		out[p] = fmt.Sprintf("%o %s", fi.Mode().Perm(), b)
+		return rerr
+	}))
+	return out
 }
 
 func lookPath(name string) (string, bool) {

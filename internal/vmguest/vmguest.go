@@ -1,9 +1,9 @@
-// Package vmguest renders and removes the per-user files a VM needs so that
+// Package vmguest renders the per-user files a VM needs so that
 // git and gh reach GitHub through a loopback listener on the same machine.
 //
 // Everything is derived from plain data (Config). Nothing here uses the
 // network, SSH or root, and no real token is ever part of the rendered files:
-// the token lives alone in a 0600 file (SetToken) that the git credential
+// the token lives alone in a 0600 file that the git credential
 // helper and the gh wrapper read each time they run.
 //
 // Git cannot read a proxy password from a file, and a proxy URL that carries
@@ -32,6 +32,10 @@ import (
 	"strings"
 )
 
+// Marker is the line every file written here carries, so a file that does not
+// have it is never replaced or removed.
+const Marker = "Managed by keylatch. Do not edit."
+
 // Config is the plain data the guest files are rendered from.
 type Config struct {
 	// Home is the absolute home directory of the guest user.
@@ -39,8 +43,9 @@ type Config struct {
 	// Owners are the GitHub accounts whose repositories the guest may use.
 	Owners []string
 	// Repositories are "owner/name" entries; each owner must be in Owners.
-	// The proxy enforces the list; it is validated here so that a
-	// mistake surfaces before any file is written.
+	// No rendered file limits repositories: git and gh send any repository of
+	// an owner to the listener, and only the listener refuses the others. The
+	// list is validated here for the callers that check each repository.
 	Repositories []string
 	// Listener is the loopback address of the proxy, as "127.0.0.1:port" or
 	// "[::1]:port".
@@ -61,9 +66,7 @@ type File struct {
 
 const (
 	configDirName = ".config/keylatch"
-	marker        = "Managed by keylatch. Do not edit."
-	beginLine     = "# keylatch begin"
-	endLine       = "# keylatch end"
+	marker        = Marker
 	maxCABytes    = 64 << 10
 	maxOwners     = 64
 	maxRepos      = 1024
@@ -214,9 +217,9 @@ func canonicalCA(in []byte) ([]byte, error) {
 	}
 }
 
-// Render returns the files Apply writes, without touching the disk. The git
-// include block that Apply adds to ~/.gitconfig is not a file of its own; see
-// IncludeBlock.
+// Render returns the files to put on the guest, without touching the disk.
+// The guest also needs an include.path entry for GitConf in its global git
+// configuration, which is a setting and not a file.
 func (c Config) Render() ([]File, error) {
 	v, err := c.validate()
 	if err != nil {
@@ -233,15 +236,13 @@ func (c Config) Render() ([]File, error) {
 	return files, nil
 }
 
-// IncludeBlock returns the lines Apply appends to ~/.gitconfig.
-func IncludeBlock(home string) (string, error) {
-	p, err := PathsFor(home)
-	if err != nil {
-		return "", err
-	}
-	return includeBlock(p), nil
+// Validate reports whether the configuration can be rendered, without
+// rendering it.
+func (c Config) Validate() error {
+	_, err := c.validate()
+	return err
 }
 
-func includeBlock(p Paths) string {
-	return beginLine + " (" + marker + ")\n[include]\n\tpath = " + p.GitConf + "\n" + endLine + "\n"
-}
+// ValidToken reports whether s has the shape of a guest token, which is the
+// only shape the token file and the generated scripts accept.
+func ValidToken(s string) bool { return tokenRe.MatchString(s) }

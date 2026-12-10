@@ -9,6 +9,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"flag"
+	"fmt"
+	"io"
 	"math/big"
 	"os"
 	"os/exec"
@@ -73,17 +75,6 @@ func TestRenderGolden(t *testing.T) {
 		modes[filepath.Base(f.Path)] = f.Mode
 	}
 	assert.Equal(t, map[string]os.FileMode{"proxy-ca.pem": 0o644, "git.conf": 0o600, "git-credential": 0o700, "gh": 0o755}, modes)
-
-	block, err := IncludeBlock("/home/dev")
-	require.NoError(t, err)
-	want, err := os.ReadFile(filepath.Join("testdata", "include_block.golden"))
-	if *update {
-		require.NoError(t, os.WriteFile(filepath.Join("testdata", "include_block.golden"), []byte(block), 0o644))
-		want = []byte(block)
-	} else {
-		require.NoError(t, err)
-	}
-	assert.Equal(t, string(want), block)
 }
 
 func TestNoGHNoWrapper(t *testing.T) {
@@ -96,9 +87,9 @@ func TestNoGHNoWrapper(t *testing.T) {
 
 func TestRenderedFilesNeverHoldTheToken(t *testing.T) {
 	home := t.TempDir()
-	require.NoError(t, Apply(goodConfig(t, home)))
+	require.NoError(t, applyForTest(t, goodConfig(t, home)))
 	const tok = "tok-SECRET.value_1"
-	require.NoError(t, SetToken(home, strings.NewReader(tok+"\n")))
+	require.NoError(t, setTokenForTest(home, strings.NewReader(tok+"\n")))
 	require.NoError(t, filepath.WalkDir(home, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -162,8 +153,6 @@ func TestHostileInputsAreRejected(t *testing.T) {
 			cfg := goodConfig(t, p)
 			_, err := cfg.Render()
 			assert.Error(t, err)
-			assert.Error(t, SetToken(p, strings.NewReader("x")))
-			assert.Error(t, Remove(p))
 		})
 		t.Run("gh "+p, func(t *testing.T) {
 			cfg := goodConfig(t, "/home/dev")
@@ -216,15 +205,6 @@ func TestBadCertificatesAreRejected(t *testing.T) {
 	}
 }
 
-func TestBadTokenIsRejected(t *testing.T) {
-	home := t.TempDir()
-	for _, tok := range []string{"", "a b", "a@b", "a:b", "a/b", "a\nb", "a'b", "$(id)", strings.Repeat("a", 513)} {
-		assert.Error(t, SetToken(home, strings.NewReader(tok)), tok)
-	}
-	_, err := os.Stat(filepath.Join(home, ".config"))
-	assert.True(t, os.IsNotExist(err), "a rejected token creates nothing")
-}
-
 func tree(t *testing.T, root string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -242,132 +222,6 @@ func tree(t *testing.T, root string) map[string]string {
 		return err
 	}))
 	return out
-}
-
-func TestApplyKeepsExistingGitSettingsAndUndoRestoresThem(t *testing.T) {
-	for name, orig := range map[string]string{
-		"plain":       "[user]\n\tname = Dev\n[http]\n\tproxy = http://corp.example:3128\n",
-		"no newline":  "[user]\n\tname = Dev",
-		"crlf":        "[user]\r\n\tname = Dev\r\n",
-		"empty":       "",
-		"missing":     "\x00",
-		"other hosts": "[http \"https://gitlab.com/\"]\n\tproxy = http://gl.example\n[url \"git@gitlab.com:\"]\n\tinsteadOf = https://gitlab.com/\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			home := t.TempDir()
-			gc := filepath.Join(home, ".gitconfig")
-			if orig != "\x00" {
-				require.NoError(t, os.WriteFile(gc, []byte(orig), 0o640))
-			}
-			cfg := goodConfig(t, home)
-			require.NoError(t, Apply(cfg))
-			got, err := os.ReadFile(gc)
-			require.NoError(t, err)
-			assert.True(t, strings.HasPrefix(string(got), strings.TrimRight(orig, "\x00")), "existing text kept first")
-			assert.Equal(t, 1, strings.Count(string(got), beginLine))
-			if orig != "\x00" {
-				fi, _ := os.Stat(gc)
-				assert.Equal(t, os.FileMode(0o640), fi.Mode().Perm(), "mode kept")
-			}
-
-			// Applying again changes nothing.
-			before := tree(t, home)
-			require.NoError(t, Apply(cfg))
-			assert.Equal(t, before, tree(t, home))
-
-			require.NoError(t, SetToken(home, strings.NewReader("abc")))
-			require.NoError(t, Remove(home))
-			require.NoError(t, Remove(home), "undo twice is fine")
-			after := tree(t, home)
-			if orig == "\x00" || orig == "" {
-				assert.Empty(t, after)
-			} else {
-				want := orig
-				if !strings.HasSuffix(want, "\n") {
-					want += "\n"
-				}
-				assert.Equal(t, map[string]string{".gitconfig": want}, after)
-			}
-		})
-	}
-}
-
-func TestUndoLeavesOtherFilesAndForeignWrapper(t *testing.T) {
-	home := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".local/bin"), 0o755))
-	foreign := filepath.Join(home, ".local/bin/gh")
-	require.NoError(t, os.WriteFile(foreign, []byte("#!/bin/sh\necho mine\n"), 0o755))
-	assert.ErrorContains(t, Apply(goodConfig(t, home)), "not managed by keylatch")
-	require.NoError(t, Remove(home))
-	b, err := os.ReadFile(foreign)
-	require.NoError(t, err)
-	assert.Equal(t, "#!/bin/sh\necho mine\n", string(b))
-
-	require.NoError(t, os.Remove(foreign))
-	require.NoError(t, Apply(goodConfig(t, home)))
-	extra := filepath.Join(home, ".config/keylatch/guests.json")
-	require.NoError(t, os.WriteFile(extra, []byte("{}"), 0o600))
-	require.NoError(t, Remove(home))
-	assert.Equal(t, map[string]string{".config": "dir", ".config/keylatch": "dir", ".config/keylatch/guests.json": "{}"}, tree(t, home))
-}
-
-func TestApplyRemovesWrapperWhenGHDisappears(t *testing.T) {
-	home := t.TempDir()
-	cfg := goodConfig(t, home)
-	require.NoError(t, Apply(cfg))
-	assert.FileExists(t, filepath.Join(home, ".local/bin/gh"))
-	cfg.GHPath = ""
-	require.NoError(t, Apply(cfg))
-	assert.NoFileExists(t, filepath.Join(home, ".local/bin/gh"))
-}
-
-func TestUnterminatedBlockIsNotGuessed(t *testing.T) {
-	home := t.TempDir()
-	gc := filepath.Join(home, ".gitconfig")
-	orig := "[user]\n\tname = Dev\n" + beginLine + "\n[core]\n\teditor = vi\n"
-	require.NoError(t, os.WriteFile(gc, []byte(orig), 0o644))
-	assert.Error(t, Apply(goodConfig(t, home)))
-	assert.Error(t, Remove(home))
-	b, _ := os.ReadFile(gc)
-	assert.Equal(t, orig, string(b))
-}
-
-func TestSymlinkedGitConfigAndDirs(t *testing.T) {
-	home := t.TempDir()
-	dots := t.TempDir()
-	target := filepath.Join(dots, "gitconfig")
-	require.NoError(t, os.WriteFile(target, []byte("[user]\n\tname = Dev\n"), 0o644))
-	require.NoError(t, os.Symlink(target, filepath.Join(home, ".gitconfig")))
-	require.NoError(t, Apply(goodConfig(t, home)))
-	fi, err := os.Lstat(filepath.Join(home, ".gitconfig"))
-	require.NoError(t, err)
-	assert.NotZero(t, fi.Mode()&os.ModeSymlink, "the link stays a link")
-	b, _ := os.ReadFile(target)
-	assert.Contains(t, string(b), beginLine)
-	require.NoError(t, Remove(home))
-	b, _ = os.ReadFile(target)
-	assert.Equal(t, "[user]\n\tname = Dev\n", string(b))
-
-	home2 := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(home2, ".config"), 0o755))
-	require.NoError(t, os.Symlink(dots, filepath.Join(home2, ".config/keylatch")))
-	assert.ErrorContains(t, Apply(goodConfig(t, home2)), "symbolic link")
-}
-
-func TestModesOnDisk(t *testing.T) {
-	home := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".config/keylatch"), 0o755))
-	require.NoError(t, Apply(goodConfig(t, home)))
-	require.NoError(t, SetToken(home, strings.NewReader("tok")))
-	want := map[string]os.FileMode{
-		".config/keylatch": 0o700, ".config/keylatch/proxy-ca.pem": 0o644, ".config/keylatch/git.conf": 0o600,
-		".config/keylatch/git-credential": 0o700, ".config/keylatch/token": 0o600, ".local/bin/gh": 0o755, ".gitconfig": 0o644,
-	}
-	for rel, m := range want {
-		fi, err := os.Stat(filepath.Join(home, rel))
-		require.NoError(t, err, rel)
-		assert.Equal(t, m, fi.Mode().Perm(), rel)
-	}
 }
 
 func needSh(t *testing.T) {
@@ -403,7 +257,7 @@ func gitOut(t *testing.T, home string, args ...string) string {
 func TestGitReadsOnlyGitHubAndTheOwners(t *testing.T) {
 	home := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Dev\n"), 0o644))
-	require.NoError(t, Apply(goodConfig(t, home)))
+	require.NoError(t, applyForTest(t, goodConfig(t, home)))
 
 	proxyFor := func(u string) string {
 		cmd := exec.Command(gitBin(t), "config", "--get-urlmatch", "http.proxy", u)
@@ -433,7 +287,7 @@ func TestGitReadsOnlyGitHubAndTheOwners(t *testing.T) {
 func TestCredentialHelperReadsTheFileAtCallTime(t *testing.T) {
 	needSh(t)
 	home := t.TempDir()
-	require.NoError(t, Apply(goodConfig(t, home)))
+	require.NoError(t, applyForTest(t, goodConfig(t, home)))
 	helper := filepath.Join(home, ".config/keylatch/git-credential")
 	call := func(arg string) (string, error) {
 		cmd := exec.Command(helper, arg)
@@ -443,11 +297,11 @@ func TestCredentialHelperReadsTheFileAtCallTime(t *testing.T) {
 	}
 	_, err := call("get")
 	assert.Error(t, err, "no token yet")
-	require.NoError(t, SetToken(home, strings.NewReader("first-1")))
+	require.NoError(t, setTokenForTest(home, strings.NewReader("first-1")))
 	out, err := call("get")
 	require.NoError(t, err)
 	assert.Equal(t, "password=first-1\n", out)
-	require.NoError(t, SetToken(home, strings.NewReader("second-2")))
+	require.NoError(t, setTokenForTest(home, strings.NewReader("second-2")))
 	out, _ = call("get")
 	assert.Equal(t, "password=second-2\n", out)
 	for _, a := range []string{"store", "erase"} {
@@ -471,8 +325,8 @@ func TestGHWrapperChoosesTheOwner(t *testing.T) {
 	require.NoError(t, os.WriteFile(fakeGH, []byte("#!/bin/sh\nprintf 'proxy=%s\\nhost=%s\\ntoken=%s\\nca=%s\\nno=%s\\nargs=' \"$HTTPS_PROXY\" \"$GH_HOST\" \"$GH_TOKEN\" \"$SSL_CERT_FILE\" \"${NO_PROXY-unset}\"\nprintf '[%s]' \"$@\"\necho\n"), 0o755))
 	cfg := goodConfig(t, home)
 	cfg.GHPath = fakeGH
-	require.NoError(t, Apply(cfg))
-	require.NoError(t, SetToken(home, strings.NewReader("tok-1")))
+	require.NoError(t, applyForTest(t, cfg))
+	require.NoError(t, setTokenForTest(home, strings.NewReader("tok-1")))
 	wrapper := filepath.Join(home, ".local/bin/gh")
 
 	repo := filepath.Join(t.TempDir(), "r")
@@ -556,8 +410,8 @@ func TestGHWrapperChoosesTheOwner(t *testing.T) {
 		home := t.TempDir()
 		cfg := goodConfig(t, home)
 		cfg.Owners, cfg.Repositories, cfg.GHPath = []string{"acme"}, nil, fakeGH
-		require.NoError(t, Apply(cfg))
-		require.NoError(t, SetToken(home, strings.NewReader("tok-1")))
+		require.NoError(t, applyForTest(t, cfg))
+		require.NoError(t, setTokenForTest(home, strings.NewReader("tok-1")))
 		cmd := exec.Command(filepath.Join(home, ".local/bin/gh"), "auth", "status")
 		cmd.Dir = elsewhere
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
@@ -581,4 +435,57 @@ func TestIPv6Listener(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(files[1].Content), "proxy = http://acme@[::1]:7879\n")
 	assert.Contains(t, string(files[1].Content), `[credential "http://[::1]:7879"]`)
+}
+
+func TestBadTokenIsRejected(t *testing.T) {
+	for _, tok := range []string{"", "a b", "a@b", "a:b", "a/b", "a\nb", "a'b", "$(id)", strings.Repeat("a", 513)} {
+		assert.False(t, ValidToken(tok), tok)
+	}
+	assert.True(t, ValidToken("aB3._~-"))
+}
+
+// applyForTest puts the rendered files where the guest install does, without
+// ssh, so the clients can be run against them.
+func applyForTest(t *testing.T, c Config) error {
+	t.Helper()
+	files, err := c.Render()
+	if err != nil {
+		return err
+	}
+	p, _ := PathsFor(c.Home)
+	if err := os.MkdirAll(p.ConfigDir, 0o700); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(f.Path, f.Content, f.Mode); err != nil {
+			return err
+		}
+		if err := os.Chmod(f.Path, f.Mode); err != nil {
+			return err
+		}
+	}
+	cmd := exec.Command(gitBin(t), "config", "--global", "--add", "include.path", p.GitConf)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + c.Home, "GIT_CONFIG_NOSYSTEM=1"}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %s", err, out)
+	}
+	return nil
+}
+
+func setTokenForTest(home string, r io.Reader) error {
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	p, err := PathsFor(home)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(p.ConfigDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(p.Token, []byte(strings.TrimRight(string(b), "\r\n")+"\n"), 0o600)
 }
