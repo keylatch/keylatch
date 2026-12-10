@@ -113,7 +113,10 @@ var (
 	ErrGitHubNoRepos       = newError("github_no_repos", "The GitHub App has no repository to use. Choose at least one when you install it.", "keylatch setup github")
 	ErrGitHubFailed        = newError("github_failed", "GitHub did not complete the connection, so nothing was saved.", "keylatch setup github")
 	ErrGitHubNotApproved   = newError("github_not_approved", "The new GitHub App was not saved because it was not approved.", "keylatch setup github")
-	ErrGitHubNoAccess      = newError("github_no_access", "GitHub gave access to no repository.", "keylatch setup github")
+	ErrGitHubNoAccess      = newError("github_no_access", "GitHub gave access to no repository. Install the App on the repositories you need at github.com/settings/installations, or connect again.", "keylatch setup github --replace")
+	ErrGitHubPartial       = newError("github_partial", "Some repositories do not work.", "keylatch setup github --replace")
+	ErrGitHubCannotCheck   = newError("github_cannot_check", "The connection was saved, but GitHub could not be asked to check it.", "keylatch doctor")
+	ErrGitHubExists        = newError("github_exists", "A GitHub connection already exists, so it was left as it is.", "keylatch setup github --replace")
 	ErrVMDestination       = newError("vm_destination", "The destination must look like user@host, for example me@devbox.", "keylatch setup vm <destination>")
 	ErrVMLocked            = newError("vm_locked", "Keylatch is locked on this computer.", "keylatch doctor")
 	ErrVMUnreachable       = newError("vm_unreachable", "{name} could not be reached over SSH. Check that it is on and that you can sign in to it.", "keylatch setup vm <destination>")
@@ -151,7 +154,7 @@ func Catalogue() []*NextStepError {
 		ErrAgentSession, ErrSetupFlag, ErrConfigUnreadable, ErrVaultSetupFailed,
 		ErrConnectKeyMissing, ErrVaultChangeBlocked, ErrVaultChangeForce,
 		ErrGitHubNotConnected, ErrGitHubTimeout, ErrGitHubNotInstalled, ErrGitHubNoRepos,
-		ErrGitHubFailed, ErrGitHubNotApproved, ErrGitHubNoAccess,
+		ErrGitHubFailed, ErrGitHubNotApproved, ErrGitHubNoAccess, ErrGitHubPartial, ErrGitHubCannotCheck, ErrGitHubExists,
 		ErrVMDestination, ErrVMLocked, ErrVMUnreachable, ErrVMJumpHost, ErrVMHostChecks, ErrVMNoGit,
 		ErrVMKeyRefused, ErrVMInstallFailed, ErrVMNoPort, ErrVMChoice, ErrVMNotApproved, ErrVMNotSetUp,
 		ErrVMListenerDown, ErrVMTunnelDown, ErrVMNoReach, ErrVMTokenRejected, ErrVMCertificate,

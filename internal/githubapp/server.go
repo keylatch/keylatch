@@ -28,7 +28,7 @@ type server struct {
 	onCode func(ctx context.Context, code string) (string, error)
 
 	mu           sync.Mutex
-	startUsed    bool
+	nonce        string
 	callbackUsed bool
 }
 
@@ -84,19 +84,21 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	// The page may load more than once (a browser can reload it or open it
+	// twice); it only carries the manifest and state, and needs the key. The
+	// callback is the single-use part.
 	s.mu.Lock()
-	used := s.startUsed
-	s.startUsed = true
+	if s.nonce == "" {
+		n, err := randomToken()
+		if err != nil {
+			s.mu.Unlock()
+			http.Error(w, "error", http.StatusInternalServerError)
+			return
+		}
+		s.nonce = n
+	}
+	nonce := s.nonce
 	s.mu.Unlock()
-	if used {
-		http.Error(w, "This page was already used. Run the command again.", http.StatusForbidden)
-		return
-	}
-	nonce, err := randomToken()
-	if err != nil {
-		http.Error(w, "error", http.StatusInternalServerError)
-		return
-	}
 	origin := ""
 	if u, err := url.Parse(s.formAction); err == nil {
 		origin = u.Scheme + "://" + u.Host

@@ -1969,12 +1969,13 @@ only. For repositories of an organization, run this as an organization owner
 with --org so the organization owns the App.
 
 Run it yourself in a terminal on a computer with a web browser. If GitHub is
-already connected, nothing is replaced.
+already connected, nothing is replaced unless you pass --replace.
 ```
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--org` |  | create the App under this GitHub organization (you must be an owner) |
+| `--replace` |  | connect a new App in place of the stored connection (asks for your approval) |
 
 Examples:
 

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -40,6 +42,10 @@ const (
 // githubBrowserAvailable reports whether a browser can open on this computer.
 // Replaced in tests.
 var githubBrowserAvailable = func() bool {
+	// Over SSH a browser would open on the other computer, not here.
+	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
+		return false
+	}
 	switch runtime.GOOS {
 	case "darwin", "windows":
 		return true
@@ -69,13 +75,14 @@ only. For repositories of an organization, run this as an organization owner
 with --org so the organization owns the App.
 
 Run it yourself in a terminal on a computer with a web browser. If GitHub is
-already connected, nothing is replaced.`,
+already connected, nothing is replaced unless you pass --replace.`,
 		Example: `  keylatch setup github
   keylatch setup github --org acme`,
 		Args: cobra.NoArgs,
 		RunE: runSetupGitHub,
 	}
 	cmd.Flags().String("org", "", "create the App under this GitHub organization (you must be an owner)")
+	cmd.Flags().Bool("replace", false, "connect a new App in place of the stored connection (asks for your approval)")
 	return cmd
 }
 
@@ -91,15 +98,17 @@ func runSetupGitHub(c *cobra.Command, _ []string) error {
 	if org != "" && !githubapp.ValidOrg(org) {
 		return NewUsageError("--org %q is not a GitHub organization name", org)
 	}
+	replace, _ := c.Flags().GetBool("replace")
 	out := c.OutOrStdout()
 	if !githubBrowserAvailable() {
 		fmt.Fprintf(out, "Run this on a computer with a web browser.\nOr follow the steps in %s\n", githubGuide)
 		return reported(exitcode.UserError, nil)
 	}
 	g := &githubSetup{
-		out:   out,
-		store: newDispatchedStore(loadCLIConfig(c), llmcontext.DefaultLookup),
-		cfg:   githubapp.Config{Org: org},
+		out:     out,
+		store:   newDispatchedStore(loadCLIConfig(c), llmcontext.DefaultLookup),
+		cfg:     githubapp.Config{Org: org},
+		replace: replace,
 		approve: func(ctx context.Context, summary string) error {
 			proof, err := requirePresence(ctx, presence.ActionBindingChange, "%s", summary)
 			if err != nil {
@@ -122,23 +131,26 @@ type githubSetup struct {
 	cfg     githubapp.Config
 	approve func(ctx context.Context, summary string) error
 	open    func(startURL string) (cleanup func(), err error)
+	// replace connects a new App even though one is stored.
+	replace bool
 
 	screen *githubScreen
+	// hadOld is set when a stored connection is to be replaced; replaced when
+	// the new one is in.
+	hadOld   bool
+	replaced bool
 }
 
-// githubScreen prints the progress lines. The engine's own failure is held
-// back so the closing text can come first.
+// githubScreen prints the progress lines. The engine's own failure line is
+// not printed here: run prints it after the closing text.
 type githubScreen struct {
 	out       io.Writer
 	connected string
-	failure   string
 }
 
 func (s *githubScreen) Progress(m onboarding.Mark, line string) {
 	switch {
 	case m == onboarding.MarkWorking || line == "":
-	case m == onboarding.MarkFailed:
-		s.failure = line
 	case line == connectedLine:
 		if s.connected == "" {
 			s.connected = "GitHub is connected"
@@ -180,6 +192,9 @@ func (g *githubSetup) plan() onboarding.Plan {
 
 func (g *githubSetup) run(ctx context.Context) error {
 	g.screen = &githubScreen{out: g.out}
+	if g.cfg.Org != "" && !g.replace && g.exists(ctx) == nil {
+		return g.refuseOrg(ctx)
+	}
 	fmt.Fprintln(g.out)
 	out := onboarding.Run(ctx, g.plan(), g.screen)
 	switch out.State {
@@ -187,7 +202,11 @@ func (g *githubSetup) run(ctx context.Context) error {
 		fmt.Fprint(g.out, "\nFinished.\n")
 		return nil
 	case onboarding.StateSaved:
-		fmt.Fprint(g.out, "Saved, not tested yet.\n")
+		if errors.Is(out.Failed, onboarding.ErrGitHubPartial) {
+			fmt.Fprint(g.out, "Saved, but not everything works.\n")
+		} else {
+			fmt.Fprint(g.out, "Saved, not tested yet.\n")
+		}
 	}
 	fmt.Fprintf(g.out, "  %s  %s\nNext: %s\n", onboarding.MarkFailed, out.Failed.Message, out.Failed.Next)
 	code := exitcode.OperationFailed
@@ -212,9 +231,17 @@ func (g *githubSetup) apiBase() string {
 	return g.cfg.APIBase
 }
 
-// stored passes when a github-app connection exists. It never looks at what
-// is in it, so a connection that is already there is kept as it is.
+// stored passes when a github-app connection exists, or, when it is being
+// replaced, once the new one is in. It never looks at what is in it.
 func (g *githubSetup) stored(ctx context.Context) error {
+	if g.replace && !g.replaced {
+		return onboarding.ErrGitHubNotConnected
+	}
+	return g.exists(ctx)
+}
+
+// exists reports whether a github-app connection is in the vault.
+func (g *githubSetup) exists(ctx context.Context) error {
 	if _, err := connections.Load(ctx, githubNamespace, githubConnection, g.store); err != nil {
 		if errors.Is(err, backend.ErrNotFound) {
 			return onboarding.ErrGitHubNotConnected
@@ -224,12 +251,17 @@ func (g *githubSetup) stored(ctx context.Context) error {
 	return nil
 }
 
-func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) error {
+func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) (retErr error) {
 	if _, err := g.template(); err != nil {
 		return err
 	}
 	// Do not make an App the vault cannot take: settle the vault first.
-	if err := g.stored(ctx); !errors.Is(err, onboarding.ErrGitHubNotConnected) {
+	switch err := g.exists(ctx); {
+	case err == nil && !g.replace:
+		return nil
+	case err == nil:
+		g.hadOld = true
+	case !errors.Is(err, onboarding.ErrGitHubNotConnected):
 		return err
 	}
 	fmt.Fprint(g.out, "Your browser will open. On GitHub:\n"+
@@ -244,23 +276,40 @@ func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) error {
 		cleanup, err = g.open(u)
 		return err
 	}
-	cfg.ShowURL = func(u string) { fmt.Fprintf(g.out, "If it does not open, go to:\n  %s\n", u) }
+	cfg.ShowURL = func(u string) { fmt.Fprintf(g.out, "To open the page in your browser, go to:\n  %s\n", u) }
 	res, err := githubapp.Create(ctx, cfg)
 	if cleanup != nil {
 		cleanup()
 	}
 	if err != nil {
+		if ae, ok := errors.AsType[*githubapp.AppError](err); ok {
+			g.appLeft(ae.Slug, ae.SettingsURL)
+		}
 		return githubError(err)
 	}
 	defer res.Zero()
+	defer func() {
+		if retErr != nil {
+			g.appLeft(res.Slug, res.SettingsURL)
+		}
+	}()
 
 	for _, p := range res.Skipped {
 		g.screen.problem(p.Repo + ": " + p.Reason)
 	}
-	if err := g.approve(ctx, githubApprovalSummary(res)); err != nil {
+	summary := githubApprovalSummary(res)
+	if g.hadOld {
+		summary = "Replace the stored GitHub connection. " + summary
+	}
+	if err := g.approve(ctx, summary); err != nil {
 		return onboarding.ErrGitHubNotApproved.With(err)
 	}
 
+	if g.hadOld {
+		if err := connections.Delete(ctx, githubConnection, "", githubNamespace, g.store); err != nil {
+			return onboarding.ErrGitHubFailed.With(err)
+		}
+	}
 	fields := map[string][]byte{"app_id": []byte(res.AppID), "private_key": res.Key}
 	for _, in := range res.Installations {
 		fields["installation_"+in.Owner] = []byte(fmt.Sprint(in.ID))
@@ -272,15 +321,50 @@ func (g *githubSetup) connect(ctx context.Context, _ onboarding.Asker) error {
 	}, g.store)
 	if err != nil {
 		if errors.Is(err, connections.ErrConnectionExists) {
-			return onboarding.ErrConnectReplace
+			return onboarding.ErrGitHubExists
 		}
-		_ = connections.Delete(ctx, githubConnection, "", githubNamespace, g.store)
+		// Another process made a connection meanwhile: leave everything, since
+		// what is stored may be theirs, and say so.
+		if g.exists(ctx) == nil {
+			g.screen.problem("Another connection to GitHub appeared while this one was saved. Check it with: keylatch connection show github-app")
+			return onboarding.ErrGitHubExists
+		}
+		// Nothing else owns it, so take back whatever was written, key first.
+		if derr := connections.Delete(ctx, githubConnection, "", githubNamespace, g.store); derr != nil {
+			g.screen.problem("Part of the new connection may remain in the vault. Remove it with: keylatch connection remove github-app")
+		}
 		return onboarding.ErrConnectVerifyFailed.With(err)
 	}
+	g.replaced = true
 	return nil
 }
 
-// githubApprovalSummary is what the person approves: the App and where it reaches.
+// printable drops what could rewrite the terminal from text GitHub supplied.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// shorten makes text from GitHub safe and at most 60 characters.
+func shorten(s string) string {
+	s = printable(s)
+	if r := []rune(s); len(r) > 60 {
+		return string(r[:60]) + "..."
+	}
+	return s
+}
+
+// appLeft tells the person the App is still on GitHub.
+func (g *githubSetup) appLeft(slug, settings string) {
+	g.screen.problem(fmt.Sprintf("The GitHub App %q was created and is still on GitHub. Delete it at %s if you do not want it.", printable(slug), printable(settings)))
+}
+
+// githubApprovalSummary is what the person approves: whose App it is, what it
+// may do and where it reaches, so an App that is not theirs stands out.
 func githubApprovalSummary(res *githubapp.Result) string {
 	var repos []string
 	for _, in := range res.Installations {
@@ -290,7 +374,17 @@ func githubApprovalSummary(res *githubapp.Result) string {
 	if len(shown) > maxSummaryRepos {
 		shown = shown[:maxSummaryRepos]
 	}
-	s := fmt.Sprintf("Save the GitHub App %q (App ID %s) as the connection %s, with its private key, for %s", res.Slug, res.AppID, githubConnection, strings.Join(shown, ", "))
+	var perms []string
+	for _, k := range slices.Sorted(maps.Keys(res.Permissions)) {
+		perms = append(perms, k+"="+res.Permissions[k])
+	}
+	name := fmt.Sprintf("%q", shorten(res.Name))
+	if res.Name != res.AskedName {
+		name += fmt.Sprintf(" (Keylatch asked for %q)", shorten(res.AskedName))
+	}
+	s := fmt.Sprintf("Save the GitHub App %s (%s, App ID %s), owned by the GitHub account %q (%s), as the connection %s, with its private key. Permissions: %s. It reaches %d repositories: %s",
+		name, shorten(res.Slug), res.AppID, shorten(res.Owner), shorten(res.OwnerType), githubConnection,
+		strings.Join(perms, ", "), len(repos), printable(strings.Join(shown, ", ")))
 	if len(repos) > len(shown) {
 		s += fmt.Sprintf(" and %d more", len(repos)-len(shown))
 	}
@@ -337,28 +431,37 @@ func (g *githubSetup) prove(ctx context.Context) error {
 	}
 	owners, err := g.owners(ctx, tmpl.Category)
 	if err != nil {
-		return onboarding.ErrConnectRetry.With(err)
+		return onboarding.ErrGitHubCannotCheck.With(err)
 	}
 	if len(owners) == 0 {
 		return onboarding.ErrGitHubNotConnected
 	}
-	total := 0
+	total, bad := 0, 0
 	for _, owner := range owners {
 		s, err := mintsession.LoadGitHubApp(ctx, g.store, githubNamespace, tmpl.Category, githubConnection, owner+"/", g.apiBase())
 		if err != nil {
-			return onboarding.ErrConnectRetry.With(err)
+			return onboarding.ErrGitHubCannotCheck.With(err)
 		}
 		rep, err := githubapp.Inspect(ctx, s, githubapp.API{Base: g.apiBase(), HTTP: g.cfg.HTTP})
 		if err != nil {
-			return onboarding.ErrConnectRetry.With(err)
+			return onboarding.ErrGitHubCannotCheck.With(err)
 		}
 		for _, p := range rep.Bad {
 			g.screen.problem(p.Repo + ": " + p.Reason)
 		}
 		total += len(rep.Good)
+		bad += len(rep.Bad)
+		if rep.Untested > 0 {
+			g.screen.problem(fmt.Sprintf("%d more repositories of %s were not tested.", rep.Untested, owner))
+		}
 	}
 	if total == 0 {
 		return onboarding.ErrGitHubNoAccess
+	}
+	if bad > 0 {
+		e := *onboarding.ErrGitHubPartial
+		e.Message = fmt.Sprintf("%d of %d repositories work. Choose which repositories the App may use at %s.", total, total+bad, g.installationsPage())
+		return &e
 	}
 	noun := "repositories"
 	if total == 1 {
@@ -393,4 +496,25 @@ func (g *githubSetup) reachable(ctx context.Context) ([]string, error) {
 	}
 	slices.Sort(repos)
 	return slices.Compact(repos), nil
+}
+
+func (g *githubSetup) installationsPage() string {
+	base := g.cfg.WebBase
+	if base == "" {
+		base = githubapp.DefaultWebBase
+	}
+	return strings.TrimRight(base, "/") + "/settings/installations"
+}
+
+// refuseOrg stops --org when a connection is stored, saying whose it is.
+func (g *githubSetup) refuseOrg(ctx context.Context) error {
+	who := "GitHub"
+	if tmpl, err := g.template(); err == nil {
+		if owners, err := g.owners(ctx, tmpl.Category); err == nil && len(owners) > 0 {
+			who = strings.Join(owners, ", ")
+		}
+	}
+	fmt.Fprintf(g.out, "  %s  GitHub is already connected as %s, so --org %s was not used.\nNext: keylatch setup github --org %s --replace\n",
+		onboarding.MarkFailed, who, g.cfg.Org, g.cfg.Org)
+	return reported(exitcode.UserError, nil)
 }

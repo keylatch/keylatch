@@ -1379,6 +1379,10 @@
         {
           "name": "--org",
           "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--replace",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
         }
       ]
     },

@@ -56,6 +56,17 @@ type Fake struct {
 	Requests   []string
 	Padding    int
 	ConvertErr bool
+	// What the conversion reports; empty means what the manifest asked for.
+	ConvertPerms  map[string]string
+	ConvertEvents []string
+	OwnerLogin    string
+	ConvertName   string
+	OwnerType     string
+	// DelayConvert holds the conversion reply back.
+	DelayConvert time.Duration
+	// BrowserTimeout makes the browser give up on the callback page after this
+	// long, as a closed tab does.
+	BrowserTimeout time.Duration
 
 	// what the browser does
 	WrongStateFirst bool
@@ -146,15 +157,36 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		ok := f.codes[code] && !f.ConvertErr
 		delete(f.codes, code)
+		perms := f.ConvertPerms
+		if perms == nil {
+			perms = map[string]string{}
+			asked, _ := f.Manifest["default_permissions"].(map[string]any)
+			for k, v := range asked {
+				perms[k], _ = v.(string)
+			}
+		}
+		events, login, typ, delay := f.ConvertEvents, f.OwnerLogin, f.OwnerType, f.DelayConvert
 		f.mu.Unlock()
+		name := f.ConvertName
+		if name == "" {
+			name = "Keylatch fake"
+		}
+		if login == "" {
+			login = "octo"
+		}
+		if typ == "" {
+			typ = "User"
+		}
+		time.Sleep(delay)
 		if !ok {
 			http.Error(w, `{"message":"Not Found"}`, 404)
 			return
 		}
 		w.WriteHeader(201)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": AppID, "slug": Slug, "owner": map[string]any{"login": "octo"},
-			"pem": f.PEM, "client_secret": ClientSecret, "webhook_secret": WebhookSecret,
+			"id": AppID, "slug": Slug, "name": name, "permissions": perms, "events": events,
+			"owner": map[string]any{"login": login, "type": typ},
+			"pem":   f.PEM, "client_secret": ClientSecret, "webhook_secret": WebhookSecret,
 		})
 	case r.Method == http.MethodGet && p == "/app/installations":
 		if !f.appJWT(r) {
@@ -167,7 +199,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			out = append(out, map[string]any{"id": in.ID, "account": map[string]any{"login": in.Login}})
 		}
 		f.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(out)
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+		lo, hi := min((page-1)*per, len(out)), min(page*per, len(out))
+		_ = json.NewEncoder(w).Encode(out[lo:hi])
 	case r.Method == http.MethodPost && strings.HasSuffix(p, "/access_tokens"):
 		if !f.appJWT(r) {
 			http.Error(w, "bad jwt", http.StatusUnauthorized)
@@ -247,7 +282,13 @@ func (f *Fake) Open(startURL string) error {
 }
 
 func (f *Fake) browse(startURL string) {
-	defer close(f.Done)
+	defer func() {
+		select {
+		case <-f.Done:
+		default:
+			close(f.Done)
+		}
+	}()
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := noFollow.Get(startURL)
 	if err != nil {
@@ -272,8 +313,9 @@ func (f *Fake) browse(startURL string) {
 	if f.NoCallback || loc == "" {
 		return
 	}
+	hitter := &http.Client{Timeout: f.BrowserTimeout, CheckRedirect: noFollow.CheckRedirect}
 	hit := func(target string) {
-		resp, err := noFollow.Get(target)
+		resp, err := hitter.Get(target)
 		if err != nil {
 			return
 		}

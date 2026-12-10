@@ -22,6 +22,12 @@ const maxReply = 32 << 20
 
 const maxRepoPages = 50
 
+const maxInstallPages = 10
+
+// MaxInspected is how many repositories of one installation are tried; the
+// rest are counted, not tested.
+const MaxInspected = 100
+
 // repoRE is what GitHub allows in "owner/name"; a name outside it is never
 // shown or used.
 var repoRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
@@ -101,21 +107,26 @@ func (a API) installations(ctx context.Context, s *strategies.GitHubAppInstallat
 	if err != nil {
 		return nil, ErrBadKey
 	}
-	status, body, err := a.do(ctx, http.MethodGet, "/app/installations?per_page=100", jwt)
-	if err != nil {
-		return nil, err
-	}
-	if status != http.StatusOK {
-		return nil, ErrUnreachable
-	}
-	var all []installation
-	if err := json.Unmarshal(body, &all); err != nil {
-		return nil, ErrUnreachable
-	}
-	active := all[:0]
-	for _, in := range all {
-		if in.SuspendedAt == nil && in.ID > 0 && in.Account.Login != "" {
-			active = append(active, in)
+	var active []installation
+	for page := 1; page <= maxInstallPages; page++ {
+		status, body, err := a.do(ctx, http.MethodGet, "/app/installations?per_page=100&page="+strconv.Itoa(page), jwt)
+		if err != nil {
+			return nil, err
+		}
+		if status != http.StatusOK {
+			return nil, ErrUnreachable
+		}
+		var batch []installation
+		if err := json.Unmarshal(body, &batch); err != nil {
+			return nil, ErrUnreachable
+		}
+		for _, in := range batch {
+			if in.SuspendedAt == nil && in.ID > 0 && in.Account.Login != "" {
+				active = append(active, in)
+			}
+		}
+		if len(batch) < 100 {
+			break
 		}
 	}
 	return active, nil
@@ -180,6 +191,8 @@ type Problem struct {
 type Report struct {
 	Good []string
 	Bad  []Problem
+	// Untested is how many repositories were left out beyond MaxInspected.
+	Untested int
 }
 
 // Inspect lists the repositories of the installation behind s and checks each
@@ -190,6 +203,11 @@ func Inspect(ctx context.Context, s *strategies.GitHubAppInstallationStrategy, a
 	repos, err := ListRepos(ctx, s, a)
 	if err != nil {
 		return Report{}, err
+	}
+	var untested int
+	if len(repos) > MaxInspected {
+		untested = len(repos) - MaxInspected
+		repos = repos[:MaxInspected]
 	}
 	reasons := make([]string, len(repos))
 	var wg sync.WaitGroup
@@ -207,7 +225,7 @@ func Inspect(ctx context.Context, s *strategies.GitHubAppInstallationStrategy, a
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	var rep Report
+	rep := Report{Untested: untested}
 	for i, repo := range repos {
 		if reasons[i] == "" {
 			rep.Good = append(rep.Good, repo)

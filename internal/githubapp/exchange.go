@@ -4,13 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type app struct {
-	id   int64
-	slug string
-	key  []byte
+	id        int64
+	slug      string
+	name      string
+	owner     string
+	ownerType string
+	perms     map[string]string
+	key       []byte
 }
 
 // secretText reads a JSON string into bytes that can be wiped, which a string
@@ -55,7 +63,12 @@ func (s *secretText) UnmarshalJSON(data []byte) error {
 // convert trades the code from GitHub for the new App. The reply also holds a
 // client secret and a webhook secret; neither is read, and the whole reply is
 // wiped before this returns.
-func (a API) convert(ctx context.Context, code string) (*app, error) {
+//
+// The App is then checked against what the manifest asked for: exactly those
+// permissions, no event subscriptions, and the owner the person chose. An App
+// that differs is returned without its key, with ErrAppMismatch, so the caller
+// can say where to delete it.
+func (a API) convert(ctx context.Context, code, wantOrg string) (*app, error) {
 	status, body, err := a.do(ctx, http.MethodPost, "/app-manifests/"+code+"/conversions", "")
 	defer clear(body)
 	if err != nil {
@@ -68,13 +81,36 @@ func (a API) convert(ctx context.Context, code string) (*app, error) {
 		return nil, ErrExchange
 	}
 	var reply struct {
-		ID   int64      `json:"id"`
-		Slug string     `json:"slug"`
-		PEM  secretText `json:"pem"`
+		ID          int64             `json:"id"`
+		Slug        string            `json:"slug"`
+		Name        string            `json:"name"`
+		Permissions map[string]string `json:"permissions"`
+		Events      []string          `json:"events"`
+		Owner       struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"owner"`
+		PEM secretText `json:"pem"`
 	}
 	if err := json.Unmarshal(body, &reply); err != nil || reply.ID <= 0 || !slugRE.MatchString(reply.Slug) || len(reply.PEM) == 0 {
 		clear(reply.PEM)
 		return nil, ErrExchange
 	}
-	return &app{id: reply.ID, slug: reply.Slug, key: reply.PEM}, nil
+	got := &app{id: reply.ID, slug: reply.Slug, name: reply.Name, owner: reply.Owner.Login, ownerType: reply.Owner.Type, perms: reply.Permissions, key: reply.PEM}
+	if !orgRE.MatchString(reply.Owner.Login) || !plainName(reply.Name) || !maps.Equal(reply.Permissions, Permissions) || len(reply.Events) != 0 ||
+		(wantOrg != "" && !strings.EqualFold(reply.Owner.Login, wantOrg)) {
+		clear(got.key)
+		got.key = nil
+		return got, ErrAppMismatch
+	}
+	return got, nil
+}
+
+// plainName reports whether s is a short name with nothing that could rewrite
+// a terminal.
+func plainName(s string) bool {
+	if n := utf8.RuneCountInString(s); n == 0 || n > 100 {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
 }
