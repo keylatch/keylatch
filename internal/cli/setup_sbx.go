@@ -213,8 +213,11 @@ func (s *sbxSetup) plan() onboarding.Plan {
 	}
 }
 
+// sbxHostOS is the system sbx setup runs on; tests replace it.
+var sbxHostOS = runtime.GOOS
+
 func (s *sbxSetup) run(ctx context.Context) error {
-	if runtime.GOOS == "windows" {
+	if sbxHostOS == "windows" {
 		return s.finish(onboarding.Outcome{State: onboarding.StateFailed, Failed: onboarding.ErrSbxUnsupported})
 	}
 	s.screen = &sbxScreen{out: s.out, in: s.in}

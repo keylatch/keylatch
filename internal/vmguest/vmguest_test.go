@@ -86,6 +86,7 @@ func TestNoGHNoWrapper(t *testing.T) {
 }
 
 func TestRenderedFilesNeverHoldTheToken(t *testing.T) {
+	needSh(t)
 	home := t.TempDir()
 	require.NoError(t, applyForTest(t, goodConfig(t, home)))
 	const tok = "tok-SECRET.value_1"
@@ -255,6 +256,7 @@ func gitOut(t *testing.T, home string, args ...string) string {
 }
 
 func TestGitReadsOnlyGitHubAndTheOwners(t *testing.T) {
+	needSh(t)
 	home := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Dev\n"), 0o644))
 	require.NoError(t, applyForTest(t, goodConfig(t, home)))

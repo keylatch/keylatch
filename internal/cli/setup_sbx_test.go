@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -95,6 +96,9 @@ type sbxRig struct {
 // GitHub, a fake sbx command and a temporary home.
 func newSBXRig(t *testing.T) *sbxRig {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("setup sbx is refused on Windows; see TestSetupSBXIsRefusedOnWindowsBeforeAnythingIsDone")
+	}
 	cfgDir := cbGatewayInit(t)
 	isolateOperator(t)
 	withInteractiveStdin(t, true)
@@ -667,6 +671,31 @@ func TestSetupSBXSaysSoWhenTheSandboxHasNoCurl(t *testing.T) {
 	err := r.s.run(context.Background())
 	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
 	assert.Contains(t, r.out.String(), "Saved, not tested yet.\n  !!  The sandbox has no curl command, so the pass could not be tested. Install curl in the sandbox, then run this again.")
+}
+
+func TestSetupSBXIsRefusedOnWindowsBeforeAnythingIsDone(t *testing.T) {
+	prev := sbxHostOS
+	sbxHostOS = "windows"
+	t.Cleanup(func() { sbxHostOS = prev })
+	dir := filepath.Join(t.TempDir(), "sandbox")
+	var out bytes.Buffer
+	s := &sbxSetup{
+		out: &out, name: "my-sandbox", dir: dir,
+		github: &githubSetup{out: &out},
+		sbx: func(context.Context, time.Duration, ...string) (string, error) {
+			t.Fatal("sbx was run")
+			return "", nil
+		},
+		approve: func(context.Context, string) (string, error) { t.Fatal("the person was asked"); return "", nil },
+		issue: func(context.Context, string, string) (string, string, error) {
+			t.Fatal("a token was made")
+			return "", "", nil
+		},
+	}
+	err := s.run(context.Background())
+	assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+	assert.Equal(t, "  !!  "+onboarding.ErrSbxUnsupported.Message+"\nNext: keylatch setup\n", out.String())
+	assert.NoDirExists(t, dir)
 }
 
 func TestSetupSBXWindowsMessageDoesNotPointToDoctor(t *testing.T) {

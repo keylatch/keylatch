@@ -141,6 +141,9 @@ func (m vmMade) any() bool {
 }
 
 func newVMSetup(c *cobra.Command, dest vmtunnel.Dest, doctor bool) (*vmSetup, error) {
+	if err := vmHostSupported(); err != nil {
+		return nil, err
+	}
 	lookup := llmcontext.DefaultLookup
 	sshPath, err := vmSSHPath()
 	if err != nil {
@@ -171,8 +174,20 @@ func sleepContext(ctx context.Context, d time.Duration) {
 	}
 }
 
+// vmHostOS is the system `setup vm` runs on; tests replace it.
+var vmHostOS = runtime.GOOS
+
+// vmHostSupported refuses a computer that is not Linux or macOS, before ssh is
+// looked for and before anything is read or written.
+func vmHostSupported() error {
+	if vmHostOS != "linux" && vmHostOS != "darwin" {
+		return NewUsageError("this command needs a computer that runs Linux or macOS")
+	}
+	return nil
+}
+
 func vmManager() (vmtunnel.Manager, error) {
-	switch runtime.GOOS {
+	switch vmHostOS {
 	case "linux":
 		dir, err := systemdUserUnitDir()
 		if err != nil {

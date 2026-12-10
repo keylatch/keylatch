@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -119,6 +120,9 @@ func TestEndpointIsLoopbackOnly(t *testing.T) {
 }
 
 func TestWriteMakesAPrivateFolderAndAScriptWithNoSecret(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the helper folder and script are for Linux and macOS")
+	}
 	root := t.TempDir()
 	dir := Dir(root, "box")
 	helper, err := Write(dir, Grant{Repository: "octo/app", Token: secretValue}, "/usr/local/bin/keylatch")
@@ -149,6 +153,9 @@ func TestWriteMakesAPrivateFolderAndAScriptWithNoSecret(t *testing.T) {
 }
 
 func TestReadRefusesAFileOthersCouldReadOrAnythingOdd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the helper folder and script are for Linux and macOS")
+	}
 	dir := Dir(t.TempDir(), "box")
 	if _, err := Write(dir, Grant{Repository: "octo/app", Token: secretValue}, "/bin/keylatch"); err != nil {
 		t.Fatal(err)

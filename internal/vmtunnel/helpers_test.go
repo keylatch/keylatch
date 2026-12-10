@@ -75,3 +75,12 @@ func runSh(t *testing.T, home, script, extraPath string) (string, int) {
 	}
 	return out.String(), code
 }
+
+// needModes skips a test that checks Unix file modes or the Unix paths of the
+// background service: the host of a VM is Linux or macOS.
+func needModes(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes and service paths are for Linux and macOS hosts")
+	}
+}

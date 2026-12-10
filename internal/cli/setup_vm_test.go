@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -965,4 +966,18 @@ func TestTheGatewayMakesALimitedApprovedToken(t *testing.T) {
 		toks, _ := token.List(token.ListOpts{}, paths.GatewayTokens(llmcontext.DefaultLookup))
 		assert.Empty(t, toks)
 	})
+}
+
+func TestSetupVMAndDoctorVMAreRefusedOnWindowsBeforeAnythingIsDone(t *testing.T) {
+	prev := vmHostOS
+	vmHostOS = "windows"
+	t.Cleanup(func() { vmHostOS = prev })
+	d, err := vmtunnel.ParseDest("me@devbox")
+	require.NoError(t, err)
+	for _, doctor := range []bool{false, true} {
+		v, err := newVMSetup(&cobra.Command{}, d, doctor)
+		assert.Nil(t, v)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "this command needs a computer that runs Linux or macOS")
+	}
 }

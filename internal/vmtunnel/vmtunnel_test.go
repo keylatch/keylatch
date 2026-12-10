@@ -144,6 +144,7 @@ func TestResolve(t *testing.T) {
 }
 
 func TestKeysAreCreatedOnceAndPrivate(t *testing.T) {
+	needModes(t)
 	p := filepath.Join(t.TempDir(), "vm", "devbox", "id_ed25519")
 	pub1, err := LoadOrCreateKey(p, KeyTag("devbox"))
 	require.NoError(t, err)
@@ -165,6 +166,7 @@ func TestKeysAreCreatedOnceAndPrivate(t *testing.T) {
 }
 
 func TestStore(t *testing.T) {
+	needModes(t)
 	s := Store{Dir: filepath.Join(t.TempDir(), "keylatch")}
 	_, ok, err := s.Get("devbox")
 	require.NoError(t, err)
@@ -194,6 +196,7 @@ func TestStore(t *testing.T) {
 }
 
 func TestSystemdUnit(t *testing.T) {
+	needModes(t)
 	var calls []string
 	m := Systemd{Dir: filepath.Join(t.TempDir(), "user"), Ctl: func(a ...string) ([]byte, error) {
 		calls = append(calls, strings.Join(a, " "))
@@ -221,6 +224,7 @@ func TestSystemdUnit(t *testing.T) {
 }
 
 func TestLaunchdAgent(t *testing.T) {
+	needModes(t)
 	var calls []string
 	m := Launchd{Dir: filepath.Join(t.TempDir(), "LaunchAgents"), Logs: "/Users/me/Library/Logs", Ctl: func(a ...string) ([]byte, error) {
 		calls = append(calls, strings.Join(a, " "))
