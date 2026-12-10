@@ -163,6 +163,7 @@ A build without the list, such as a development build, does not suggest the desk
 | docker_no_token | No pass for your agents was created. It is made only when you type yes. | keylatch setup docker |
 | docker_old | Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again. | keylatch setup docker |
 | docker_override | A compose override file is in Keylatch's Docker folder, and Keylatch does not run with one. Remove it, then run this again. | keylatch setup docker |
+| docker_program | Keylatch found docker.exe outside Program Files. Confirm that it is yours, then run this again. | keylatch setup docker |
 | docker_remote | Docker here is on another computer. Keylatch only sets up Docker on this computer. | keylatch setup docker |
 | docker_socket | Docker is reached through a socket Keylatch does not know. Check that it is yours and confirm it, or run this again. | keylatch setup docker |
 | docker_socket_owner | The Docker socket belongs to another user, so Keylatch will not use it. | keylatch setup docker |

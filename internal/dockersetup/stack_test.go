@@ -1188,3 +1188,53 @@ func TestPrintedPathsUseTheSeparatorOfTheSystem(t *testing.T) {
 		t.Errorf("linux: %s", c)
 	}
 }
+
+// pathed is a docker that says where its program is.
+type pathed struct {
+	*fakeDocker
+	p string
+}
+
+func (p pathed) Path() string { return p.p }
+
+func TestOnWindowsADockerOutsideProgramFilesNeedsTheYesOfThePerson(t *testing.T) {
+	defer func(g string) { goos = g }(goos)
+	goos = "windows"
+	st := func(prog string) *Stack {
+		s := newStack(t, &fakeDocker{})
+		s.Docker = pathed{&fakeDocker{}, prog}
+		s.ProgramFiles = []string{`C:\Program Files`, `C:\Program Files (x86)`}
+		return s
+	}
+	for _, ok := range []string{`C:\Program Files\Docker\Docker\resources\bin\docker.exe`, `c:\program files (x86)\Docker\docker.exe`} {
+		if err := st(ok).Program(); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{`C:\Users\Me\bin\docker.exe`, `C:\Program Files Evil\docker.exe`, `D:\Program Files\docker.exe`} {
+		if err := st(bad).Program(); !errors.Is(err, onboarding.ErrDockerProgram) || !strings.Contains(err.Error(), bad) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+	s := st(`C:\Users\Me\bin\docker.exe`)
+	if err := s.ConfirmProgram(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Program(); err != nil {
+		t.Fatalf("a confirmed program asked again: %v", err)
+	}
+	again := st(`c:\users\me\BIN\docker.exe`)
+	again.Dir = s.Dir
+	if err := again.Program(); err != nil {
+		t.Fatalf("a remembered answer asked again: %v", err)
+	}
+	moved := st(`C:\Users\Me\other\docker.exe`)
+	moved.Dir = s.Dir
+	if err := moved.Program(); !errors.Is(err, onboarding.ErrDockerProgram) {
+		t.Fatalf("a changed path was accepted: %v", err)
+	}
+	goos = "linux"
+	if err := st(`/home/me/bin/docker`).Program(); err != nil {
+		t.Fatalf("elsewhere there is no question: %v", err)
+	}
+}

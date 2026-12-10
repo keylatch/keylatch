@@ -65,6 +65,11 @@ type Stack struct {
 	// ProbeImage sends the test request. Empty means DefaultProbeImage.
 	ProbeImage string
 	Docker     Runner
+	// ProgramFiles are the folders of Windows where installed programs live.
+	// Empty means the usual two.
+	ProgramFiles []string
+	// ConfirmedProgram is a docker program the person has said to use.
+	ConfirmedProgram string
 	// Protected lists folders of this computer that hold Keylatch's own state.
 	// A container that mounts one, or a folder above or below one, is refused.
 	Protected []string
@@ -773,8 +778,66 @@ func (s *Stack) confirmed(host string) bool {
 	if host != "" && host == s.ConfirmedHost {
 		return true
 	}
-	b, err := os.ReadFile(filepath.Join(s.Dir, confirmedFile))
-	return err == nil && strings.TrimSpace(string(b)) == host
+	return s.remembered(confirmedFile, host)
+}
+
+// remembered reports that the person confirmed exactly this value before.
+func (s *Stack) remembered(file, value string) bool {
+	b, err := os.ReadFile(filepath.Join(s.Dir, file))
+	return err == nil && value != "" && strings.TrimSpace(string(b)) == value
+}
+
+// confirmedProgramFile remembers the docker program the person said to use.
+const confirmedProgramFile = "confirmed-program"
+
+// programFolders are where Windows puts programs that an administrator
+// installed, so a docker.exe there needs no question.
+func (s *Stack) programFolders() []string {
+	if len(s.ProgramFiles) > 0 {
+		return s.ProgramFiles
+	}
+	return []string{`C:\Program Files`, `C:\Program Files (x86)`}
+}
+
+// Program checks the docker program. On Windows one outside Program Files is
+// used only once the person has said it is theirs; a different path asks
+// again. Elsewhere it needs no question. Nothing is run to find out.
+func (s *Stack) Program() error {
+	p, ok := s.Docker.(interface{ Path() string })
+	if !ok || goos != "windows" {
+		return nil
+	}
+	prog := p.Path()
+	key := func(v string) string { return strings.ToLower(strings.TrimRight(strings.ReplaceAll(v, `\`, "/"), "/")) }
+	for _, d := range s.programFolders() {
+		if k := key(d); strings.HasPrefix(key(prog), k+"/") {
+			return nil
+		}
+	}
+	if s.remembered(confirmedProgramFile, key(prog)) || (s.ConfirmedProgram != "" && key(s.ConfirmedProgram) == key(prog)) {
+		return nil
+	}
+	e := *onboarding.ErrDockerProgram
+	e.Message = "Keylatch found docker.exe at " + prog + ", which is not in Program Files. Confirm that it is yours, then run this again."
+	return &e
+}
+
+// ProgramPath is the docker program that will run, for the question.
+func (s *Stack) ProgramPath() string {
+	if p, ok := s.Docker.(interface{ Path() string }); ok {
+		return p.Path()
+	}
+	return ""
+}
+
+// ConfirmProgram records that the person said to use the docker program.
+func (s *Stack) ConfirmProgram() error {
+	prog := s.ProgramPath()
+	s.ConfirmedProgram = prog
+	if err := s.CheckFolder(); err != nil {
+		return err
+	}
+	return writeAtomic(s.Dir, confirmedProgramFile, []byte(strings.ToLower(strings.TrimRight(strings.ReplaceAll(prog, `\`, "/"), "/"))+"\n"))
 }
 
 // Confirm records that the person said to use this Docker host. A different

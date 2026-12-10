@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -53,20 +54,22 @@ inside. A container that can control Docker is refused. ` + dockersetup.PassTerm
 
 func dockerStack(runner dockersetup.Runner) (*dockersetup.Stack, error) {
 	st := &dockersetup.Stack{
-		Dir:        filepath.Join(paths.ConfigDir(llmcontext.DefaultLookup), "docker"),
-		Project:    "keylatch-gateway",
-		Image:      dockersetup.ImageRef(version.Version, version.ImageDigest),
-		Docker:     runner,
-		DockerHost: os.Getenv("DOCKER_HOST"),
-		RuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
-		Protected:  protectedFolders(paths.ConfigDir(llmcontext.DefaultLookup)),
-		HomeDir:    homeDir(),
+		Dir:          filepath.Join(paths.ConfigDir(llmcontext.DefaultLookup), "docker"),
+		Project:      "keylatch-gateway",
+		Image:        dockersetup.ImageRef(version.Version, version.ImageDigest),
+		Docker:       runner,
+		DockerHost:   os.Getenv("DOCKER_HOST"),
+		RuntimeDir:   os.Getenv("XDG_RUNTIME_DIR"),
+		Protected:    protectedFolders(paths.ConfigDir(llmcontext.DefaultLookup)),
+		ProgramFiles: programFolders(),
+		HomeDir:      homeDir(),
 	}
 	return st, adjustDockerStack(st)
 }
 
 // protectedFolders are the folders on this computer that hold Keylatch's own
-// state; a container that mounts one, or a folder above or below one, is refused.
+// state and the data of the container runtime, which holds its volumes; a
+// container that mounts one, or a folder above or below one, is refused.
 func protectedFolders(config string) []string {
 	out := append([]string{config}, paths.BrokerStateRoots()...)
 	if home, err := os.UserHomeDir(); err == nil {
@@ -77,6 +80,21 @@ func protectedFolders(config string) []string {
 	for _, env := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
 		if v := os.Getenv(env); v != "" {
 			out = append(out, filepath.Join(v, "keylatch"))
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return append(out, dockersetup.RuntimeDataFolders(runtime.GOOS, home, os.Getenv)...)
+}
+
+// programFolders are the folders of Windows where installed programs live.
+func programFolders() []string {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	var out []string
+	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"} {
+		if v := os.Getenv(env); v != "" {
+			out = append(out, v)
 		}
 	}
 	return out
@@ -185,6 +203,7 @@ func dockerPlan(st *dockersetup.Stack, out io.Writer) onboarding.Plan {
 	return onboarding.Plan{
 		Path: onboarding.PathDocker,
 		Checks: []onboarding.Check{
+			programCheck(st),
 			{ID: "docker", OK: "Docker is running", Test: st.Preflight},
 			{ID: "target", Test: func(ctx context.Context) error { return showTarget(ctx, st, out) },
 				Fix: func(ctx context.Context, a onboarding.Asker) error { return confirmTarget(ctx, a, st) }},
@@ -216,6 +235,22 @@ func dockerPlan(st *dockersetup.Stack, out io.Writer) onboarding.Plan {
 			{ID: "request", OK: "A test request to OpenRouter worked", Test: st.Try},
 		},
 	}
+}
+
+// programCheck asks the person to confirm a docker.exe that is outside Program
+// Files, before anything is run or asked.
+func programCheck(st *dockersetup.Stack) onboarding.Check {
+	return onboarding.Check{ID: "program", Test: func(context.Context) error { return st.Program() },
+		Fix: func(ctx context.Context, a onboarding.Asker) error {
+			ans, err := a.Ask(ctx, "Keylatch will run the Docker program at "+st.ProgramPath()+", which is not in Program Files. Type \"yes\" if that is yours", nil)
+			if err != nil {
+				return err
+			}
+			if ans != "yes" {
+				return st.Program()
+			}
+			return st.ConfirmProgram()
+		}}
 }
 
 // storeLogin asks where the keys are kept and for the login to that vault.

@@ -1086,3 +1086,98 @@ func TestOnWindowsAMountOfTheVMOrAnUnknownPlaceRefusesTheContainer(t *testing.T)
 		t.Fatalf("projects on another drive were refused: %v", err)
 	}
 }
+
+func TestTheDataOfTheContainerRuntimeIsRefusedWhateverTheSystem(t *testing.T) {
+	cases := map[string]struct {
+		home    string
+		env     map[string]string
+		refused []string
+		allowed []string
+	}{
+		"linux": {"/home/me", map[string]string{"XDG_DATA_HOME": "/data/me"}, []string{
+			"/home/me/.local/share/docker/volumes", "/home/me/.local/share/containers/storage", "/home/me/.local/share",
+			"/data/me/docker", "/data/me/containers/storage", "/home/me/.docker",
+		}, []string{"/home/me/project", "/home/me/.local/share/applications"}},
+		"darwin": {"/Users/me", nil, []string{
+			"/Users/me/Library/Containers/com.docker.docker/Data", "/Users/me/Library/Containers", "/Users/me/.colima/default",
+			"/Users/me/.orbstack/data", "/Users/me/.rd/docker.sock", "/Users/me/Library/Group Containers/HUAQ24HBR6.dev.orbstack/data",
+			"/Users/me/Library/Application Support/rancher-desktop/lima",
+		}, []string{"/Users/me/project"}},
+		"windows": {`C:\Users\Me`, map[string]string{"LOCALAPPDATA": `C:\Users\Me\AppData\Local`, "APPDATA": `C:\Users\Me\AppData\Roaming`, "ProgramData": `C:\ProgramData`}, []string{
+			`C:\Users\Me\AppData\Local\Docker\wsl\disk`, `C:\Users\Me\AppData\Local`, `C:\ProgramData\DockerDesktop\vm-data`, `C:\ProgramData`,
+			`C:\Users\Me\.docker`, "/run/desktop/mnt/host/c/ProgramData/DockerDesktop",
+		}, []string{`C:\Users\Me\project`, `D:\work`}},
+	}
+	for goos, tc := range cases {
+		t.Run(goos, func(t *testing.T) {
+			env := func(k string) string { return tc.env[k] }
+			a := onSystem(t, goos, RuntimeDataFolders(goos, tc.home, env)...)
+			for _, src := range tc.refused {
+				if !a.reachesState(src) {
+					t.Errorf("%q was accepted", src)
+				}
+			}
+			for _, src := range tc.allowed {
+				if a.reachesState(src) {
+					t.Errorf("%q was refused", src)
+				}
+			}
+		})
+	}
+}
+
+func TestInsideWSLTheWindowsSidePathsAreRefusedAsUnplaced(t *testing.T) {
+	a := onSystem(t, "linux")
+	for _, src := range []string{"/run/desktop/mnt/host/c/Users/me", "/mnt/host/c/x", "/mnt/wsl/docker-desktop-bind-mounts/Ubuntu/abc", "/mnt/wsl"} {
+		if a.placed(src) || !a.reachesState(src) {
+			t.Errorf("%q was placed", src)
+		}
+		if !strings.Contains(a.unplacedReason(src), "Run keylatch from Windows") {
+			t.Errorf("%q: %s", src, a.unplacedReason(src))
+		}
+	}
+	if !a.placed("/mnt/data") || !a.placed("/mnt/hosts/x") {
+		t.Error("ordinary mounts are not placed")
+	}
+}
+
+func TestOnWindowsAFolderInsideWSLSaysWhatToUseInstead(t *testing.T) {
+	a := onSystem(t, "windows")
+	msg := a.unplacedReason("/home/me/project")
+	if !strings.Contains(msg, "inside WSL") || !strings.Contains(msg, `Windows drive, such as C:\Users\you\project`) || strings.Contains(msg, "Run keylatch inside WSL") {
+		t.Fatalf("msg = %s", msg)
+	}
+	a.Stack.Protected = []string{`C:\Users\Me\.config\keylatch`}
+	for _, src := range []string{"/host_mnt/c/Users/Me", "/host_mnt/C/users/me/.config/keylatch/x"} {
+		if !a.placed(src) || !a.reachesState(src) {
+			t.Errorf("%q: placed %v", src, a.placed(src))
+		}
+	}
+	if a.reachesState("/host_mnt/d/work") {
+		t.Error("another drive was refused")
+	}
+}
+
+func TestADriveIsSetAsideBeforeDotDotIsCleaned(t *testing.T) {
+	a := onSystem(t, "windows", `C:\Users\Me\.config\keylatch`)
+	for in, want := range map[string]string{"C:/../x": "c:/x", `C:\..\..\Users\Me`: "c:/users/me", "c:": "c:/", `D:\a\..\b`: "d:/b"} {
+		if got := a.slashed(in); got != want {
+			t.Errorf("slashed(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if !a.reachesState(`C:\..\Users\Me`) || !a.reachesState("C:/Users/../Users/Me/.config") {
+		t.Error("a path with .. got past")
+	}
+}
+
+func TestThePrivateSpellingsOfTheMacSystemFolders(t *testing.T) {
+	a := onSystem(t, "darwin", "/Users/me/.config/keylatch")
+	for _, src := range []string{"/private/etc", "/private/etc/docker", "/private/var/root", "/var/root", "/private/var/run", "/private/var/run/docker.sock", "/private/var/lib/docker/volumes"} {
+		if !a.reachesState(src) && !reachesDocker(src) {
+			t.Errorf("%q was accepted", src)
+		}
+	}
+	if a.reachesState("/private/tmp/work") {
+		t.Error("a temporary folder was refused")
+	}
+}

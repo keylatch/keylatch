@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -274,7 +275,13 @@ func (a *Attach) foldsCase() bool { return a.os() == "windows" || a.os() == "dar
 // slashed is a path of the person's computer with slashes, cleaned, and
 // lower-cased where capitals do not matter.
 func (a *Attach) slashed(p string) string {
-	p = path.Clean(strings.ReplaceAll(p, `\`, "/"))
+	p = strings.ReplaceAll(p, `\`, "/")
+	if len(p) >= 2 && p[1] == ':' && (p[0]|0x20) >= 'a' && (p[0]|0x20) <= 'z' {
+		// The drive is set aside, so ".." cannot climb past the root into a relative key.
+		p = p[:2] + path.Clean("/"+p[2:])
+	} else {
+		p = path.Clean(p)
+	}
 	if a.foldsCase() {
 		p = strings.ToLower(p)
 	}
@@ -376,7 +383,11 @@ func (a *Attach) controlsDocker(in *inspected) string {
 		switch {
 		case m.Name == a.Stack.volume("secrets"):
 			return "Stop mounting the Docker volume " + shown(m.Name) + "."
-		case m.Type != "volume" && (reachesDocker(m.Source) || a.reachesState(m.Source)):
+		case m.Type != "volume" && reachesDocker(m.Source):
+			return "Stop mounting " + shown(m.Source) + " into it."
+		case m.Type != "volume" && m.Source != "" && !a.placed(m.Source):
+			return a.unplacedReason(m.Source)
+		case m.Type != "volume" && a.reachesState(m.Source):
 			return "Stop mounting " + shown(m.Source) + " into it."
 		case reachesDocker(m.Destination):
 			return "Stop mounting anything at " + shown(m.Destination) + " in it."
@@ -408,7 +419,10 @@ var weakRuntime = map[string]bool{"nvidia": true, "nvidia-container-runtime": tr
 var (
 	driveRE = regexp.MustCompile(`^[A-Za-z]:(/|$)`)
 	// desktopMounts are where Docker Desktop shows the drives of a Windows computer.
-	desktopMounts = []string{"/run/desktop/mnt/host/", "/mnt/host/"}
+	desktopMounts = []string{"/run/desktop/mnt/host/", "/mnt/host/", "/host_mnt/"}
+	// wslMounts are how the Windows drives and Docker Desktop's data look from
+	// inside WSL. Keylatch cannot place them on the computer, so it refuses them.
+	wslMounts = []string{"/run/desktop/mnt/host/", "/mnt/host/", "/mnt/wsl/"}
 )
 
 // sourceKeys places a bind source on the person's computer. It returns the
@@ -444,6 +458,13 @@ func (a *Attach) sourceKeys(src string) ([]string, bool) {
 			}
 			return nil, false
 		}
+		if a.os() == "linux" {
+			for _, pre := range wslMounts {
+				if within(c, strings.TrimSuffix(pre, "/")) {
+					return nil, false
+				}
+			}
+		}
 		keys := a.hostKeys(src)
 		if rest, ok := strings.CutPrefix(c, "/host_mnt"); ok && strings.HasPrefix(rest, "/") {
 			keys = append(keys, a.hostKeys(rest)...)
@@ -453,12 +474,31 @@ func (a *Attach) sourceKeys(src string) ([]string, bool) {
 	return nil, false
 }
 
+// placed reports a bind source that can be found on the person's computer.
+func (a *Attach) placed(src string) bool {
+	_, ok := a.sourceKeys(src)
+	return ok
+}
+
+// unplacedReason says why a source cannot be checked and what to use instead.
+func (a *Attach) unplacedReason(src string) string {
+	s := strings.ReplaceAll(src, `\`, "/")
+	switch {
+	case a.os() == "windows" && strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//"):
+		return "Stop mounting " + shown(src) + " into it: it is a folder inside WSL, which Keylatch cannot check. Use a folder on a Windows drive, such as C:\\Users\\you\\project."
+	case a.os() == "linux" && slices.ContainsFunc(wslMounts, func(pre string) bool { return within(path.Clean(s), strings.TrimSuffix(pre, "/")) }):
+		return "Stop mounting " + shown(src) + " into it: Keylatch inside WSL cannot tell which Windows folder that is. Run keylatch from Windows instead."
+	}
+	return "Stop mounting " + shown(src) + " into it: Keylatch cannot tell which folder of your computer it is."
+}
+
 // whole are folders that are refused as a mount themselves, and below which
 // anything is allowed; they hold every user's files or the system's. tree are
 // folders refused with everything below them. Both are paths on Linux and macOS.
 var (
-	whole = []string{"/home", "/Users", "/root", "/etc", "/dev"}
-	tree  = []string{"/proc", "/sys", "/boot", "/etc/docker", "/etc/keylatch", "/var/lib/keylatch"}
+	whole = []string{"/home", "/Users", "/root", "/etc", "/dev", "/var/root", "/private/etc", "/private/var/root"}
+	tree  = []string{"/proc", "/sys", "/boot", "/etc/docker", "/etc/keylatch", "/var/lib/keylatch",
+		"/private/etc/docker", "/private/etc/keylatch", "/private/var/lib/keylatch"}
 )
 
 // reachesState reports a bind source that is, holds or lies under a folder
@@ -538,10 +578,17 @@ func reachesDocker(p string) bool {
 	switch {
 	case strings.HasPrefix(base, "docker.sock"), strings.HasPrefix(base, "podman.sock"), strings.Contains(p, "docker_engine"):
 		return true
-	case p == "/", p == "/var", p == "/var/run", p == "/run", p == "/run/user", p == "/var/lib", runUserDirRE.MatchString(p):
+	case p == "/", p == "/var", p == "/var/run", p == "/run", p == "/run/user", p == "/var/lib", runUserDirRE.MatchString(p),
+		p == "/private", p == "/private/var", p == "/private/var/run", p == "/private/var/lib":
 		return true
 	}
-	return within(p, "/var/lib/docker") || within(p, "/var/lib/containers") || within(p, "/run/podman") || within(p, "/run/docker")
+	for _, d := range []string{"/var/lib/docker", "/var/lib/containers", "/var/lib/containerd", "/run/podman", "/run/docker", "/run/containerd",
+		"/private/var/lib/docker", "/private/var/lib/containers", "/private/var/run/docker", "/private/var/run/podman"} {
+		if within(p, d) {
+			return true
+		}
+	}
+	return false
 }
 
 // The script's first part finds the user's real home folder, the folder for the
@@ -905,4 +952,41 @@ func (a *Attach) PassExpires(ctx context.Context) (time.Time, error) {
 	}
 	defer clear(tok)
 	return expiry(tok)
+}
+
+// RuntimeDataFolders are the folders where the container runtime of this
+// computer keeps its data, volumes included: Keylatch's login volume is in
+// them. A container that mounts one, a folder above it or one below it can read
+// that volume. home and the environment are those of the person; goos picks the
+// layout of the system.
+func RuntimeDataFolders(goos, home string, env func(string) string) []string {
+	var out []string
+	add := func(base string, rel ...string) {
+		if base == "" {
+			return
+		}
+		for _, r := range rel {
+			out = append(out, base+"/"+r)
+		}
+	}
+	switch goos {
+	case "windows":
+		sep := func(p string) string { return strings.ReplaceAll(p, `\`, "/") }
+		add(sep(env("LOCALAPPDATA")), "Docker")
+		add(sep(env("APPDATA")), "Docker", "Docker Desktop")
+		add(sep(env("ProgramData")), "DockerDesktop", "Docker")
+		add(sep(home), ".docker", ".rd", ".lima")
+		return out
+	case "darwin":
+		add(home, "Library/Containers/com.docker.docker", "Library/Group Containers/group.com.docker",
+			"Library/Group Containers/HUAQ24HBR6.dev.orbstack", "Library/Application Support/rancher-desktop",
+			"Library/Application Support/Docker Desktop", ".colima", ".orbstack", ".rd", ".lima")
+	}
+	data := env("XDG_DATA_HOME")
+	if data == "" && home != "" {
+		data = home + "/.local/share"
+	}
+	add(data, "docker", "containers")
+	add(home, ".local/share/docker", ".local/share/containers", ".docker")
+	return out
 }
