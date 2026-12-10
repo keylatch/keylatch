@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path"
 	"strings"
 	"testing"
 
@@ -77,7 +78,7 @@ func newAttachWorld(t *testing.T, boxes ...box) (*attachWorld, *Attach) {
 		case "ps":
 			return []byte(w.listing), nil
 		case "cp":
-			return tarOf(t, "agent", []byte(w.pass)), nil
+			return tarOf(t, path.Base(args[1]), []byte(w.pass)), nil
 		case "run":
 			return []byte(w.probe), nil
 		case "exec":

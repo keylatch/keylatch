@@ -27,7 +27,7 @@ It asks where you keep your keys (1Password or Bitwarden), takes your vault logi
 - Run it yourself, in a terminal. It declines to start when it detects an AI agent session, from the environment and the process ancestry. That is a safeguard against a mistake, not a barrier: an agent that can run Docker commands can read every volume, start containers and type `yes` into the container's prompt itself, so it is as powerful as an administrator. The `yes` you type is your decision, not a lock an agent with Docker access cannot pick. Do not give an agent access to the Docker socket.
 - With 1Password the service account must be able to read a vault named `Keylatch`. The `op` image that adds the 1Password command line is pulled by its tag, not pinned.
 
-To remove it again, run the command it prints at the end: it takes down the container and removes the Docker volumes it made.
+To remove it again, run the command it prints at the end: it takes down the container and removes the Docker volumes it made. Disconnect the containers you connected with `docker network disconnect` first, since a network with a container on it cannot be removed, and delete the marked block from their shell profiles.
 
 ### Connect a container that already runs
 
