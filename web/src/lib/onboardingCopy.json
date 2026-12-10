@@ -410,7 +410,7 @@
     {
       "code": "github_partial",
       "message": "Some repositories do not work.",
-      "next": "keylatch setup github --replace"
+      "next": "keylatch setup github"
     },
     {
       "code": "github_timeout",

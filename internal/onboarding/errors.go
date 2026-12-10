@@ -114,7 +114,7 @@ var (
 	ErrGitHubFailed        = newError("github_failed", "GitHub did not complete the connection, so nothing was saved.", "keylatch setup github")
 	ErrGitHubNotApproved   = newError("github_not_approved", "The new GitHub App was not saved because it was not approved.", "keylatch setup github")
 	ErrGitHubNoAccess      = newError("github_no_access", "GitHub gave access to no repository. Install the App on the repositories you need at github.com/settings/installations, or connect again.", "keylatch setup github --replace")
-	ErrGitHubPartial       = newError("github_partial", "Some repositories do not work.", "keylatch setup github --replace")
+	ErrGitHubPartial       = newError("github_partial", "Some repositories do not work.", "keylatch setup github")
 	ErrGitHubCannotCheck   = newError("github_cannot_check", "The connection was saved, but GitHub could not be asked to check it.", "keylatch doctor")
 	ErrGitHubExists        = newError("github_exists", "A GitHub connection already exists, so it was left as it is.", "keylatch setup github --replace")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")

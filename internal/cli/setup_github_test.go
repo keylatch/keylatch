@@ -199,7 +199,7 @@ func TestSetupGitHubReportsABadRepositoryAndKeepsGoing(t *testing.T) {
 	out := r.out.String()
 	assert.Contains(t, out, "  !!  octo/broken: GitHub did not give access.\n")
 	assert.NotContains(t, out, "Finished")
-	assert.Contains(t, out, "Saved, but not everything works.\n  !!  2 of 3 repositories work. Choose which repositories the App may use at "+r.fake.URL+"/settings/installations.\nNext: keylatch setup github --replace\n")
+	assert.Contains(t, out, "Saved, but not everything works.\n  !!  2 of 3 repositories work. Choose which repositories the App may use at "+r.fake.URL+"/settings/installations, then run this again.\nNext: keylatch setup github\n")
 }
 
 func TestSetupGitHubNothingChosenIsReported(t *testing.T) {
@@ -326,6 +326,9 @@ type failingVault struct {
 	failOn     string
 	intruder   string
 	deleteFail bool
+	// times is how many matching writes fail; 0 means all of them.
+	times  int
+	failed int
 }
 
 func (v *failingVault) Delete(ctx context.Context, p string) error {
@@ -336,7 +339,8 @@ func (v *failingVault) Delete(ctx context.Context, p string) error {
 }
 
 func (v *failingVault) Set(ctx context.Context, p string, b []byte, m backend.Meta) error {
-	if strings.HasSuffix(p, v.failOn) {
+	if strings.HasSuffix(p, v.failOn) && (v.times == 0 || v.failed < v.times) {
+		v.failed++
 		if v.intruder != "" {
 			v.m[v.intruder] = []byte("{}")
 		}
@@ -452,4 +456,68 @@ func TestSetupGitHubOrgWithAStoredConnectionStops(t *testing.T) {
 func TestSetupGitHubHasNoBrowserOverSSH(t *testing.T) {
 	t.Setenv("SSH_CONNECTION", "10.0.0.1 22 10.0.0.2 22")
 	assert.False(t, githubBrowserAvailable())
+}
+
+func replaceRig(t *testing.T) (*githubRig, map[string]string) {
+	t.Helper()
+	r := newGitHubRig(t)
+	require.NoError(t, r.g.run(context.Background()))
+	// Make the stored connection recognisable.
+	r.vault.m["default/code-hosting/github-app/private_key"] = []byte("OLD-KEY")
+	before := map[string]string{}
+	for k, v := range r.vault.m {
+		before[k] = string(v)
+	}
+	r.out.Reset()
+	r.g.replace, r.g.replaced, r.g.hadOld = true, false, false
+	r.fake.Installs = nil
+	return r, before
+}
+
+func vaultCopy(v *memVault) map[string]string {
+	out := map[string]string{}
+	for k, b := range v.m {
+		out[k] = string(b)
+	}
+	return out
+}
+
+func TestSetupGitHubReplaceFailureRestoresTheOldConnection(t *testing.T) {
+	for _, failOn := range []string{"private_key", "config/app_id", "config/installation_octo", "/meta"} {
+		t.Run(failOn, func(t *testing.T) {
+			r, before := replaceRig(t)
+			r.g.store = &failingVault{memVault: r.vault, failOn: failOn, times: 1}
+			err := r.g.run(context.Background())
+			assert.Equal(t, exitcode.OperationFailed, githubExit(err))
+			assert.Equal(t, before, vaultCopy(r.vault))
+			assert.Contains(t, r.out.String(), "The new connection was not saved. The old one is back as it was.")
+			assert.NotContains(t, r.out.String(), "OLD-KEY")
+		})
+	}
+}
+
+func TestSetupGitHubReplaceSaysWhenTheOldOneCannotBePutBack(t *testing.T) {
+	r, _ := replaceRig(t)
+	r.g.store = &failingVault{memVault: r.vault, failOn: "private_key"}
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.out.String(), "the old one could not be put back completely")
+}
+
+func TestSetupGitHubReplaceFailedDeleteRestores(t *testing.T) {
+	r, before := replaceRig(t)
+	r.g.store = &failingVault{memVault: r.vault, deleteFail: true}
+	_ = r.g.run(context.Background())
+	assert.Equal(t, before, vaultCopy(r.vault))
+}
+
+func TestSetupGitHubPartialPointsAtTheOrganizationPage(t *testing.T) {
+	r := newGitHubRig(t)
+	r.fake.OwnerLogin, r.fake.OwnerType = "acme", "Organization"
+	r.fake.OnInstalled = func() {
+		r.fake.AddInstall(githubapptest.Install{ID: 7, Login: "acme", Repos: []string{"acme/a", "acme/b"}})
+	}
+	r.fake.Bad["acme/b"] = true
+	r.g.cfg.Org = "acme"
+	_ = r.g.run(context.Background())
+	assert.Contains(t, r.out.String(), r.fake.URL+"/organizations/acme/settings/installations, then run this again.\nNext: keylatch setup github\n")
 }

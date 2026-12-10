@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/netutil"
@@ -209,6 +210,7 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		err error
 	}
 	got := make(chan created, 1)
+	var arrived atomic.Bool
 	srv := &server{
 		addr:       addr,
 		state:      state,
@@ -216,6 +218,7 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		formAction: cfg.manifestPage() + "?state=" + url.QueryEscape(state),
 		manifest:   string(m),
 		onCode: func(_ context.Context, code string) (string, error) {
+			arrived.Store(true)
 			// A closed tab must not cancel the exchange: the code is used
 			// once, and an App without its key is of no use to anyone.
 			cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -259,7 +262,11 @@ func Create(ctx context.Context, cfg Config) (*Result, error) {
 		if hint <= 0 {
 			hint = 45 * time.Second
 		}
-		t := time.AfterFunc(hint, func() { cfg.ShowURL(start) })
+		t := time.AfterFunc(hint, func() {
+			if !arrived.Load() {
+				cfg.ShowURL(start)
+			}
+		})
 		defer t.Stop()
 	}
 
