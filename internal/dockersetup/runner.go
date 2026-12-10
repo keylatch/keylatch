@@ -59,7 +59,10 @@ func NewExec() (*Exec, error) {
 	if !filepath.IsAbs(p) {
 		return nil, onboarding.ErrDockerBinary.With(errors.New("relative path " + p))
 	}
-	if fi, err := os.Stat(filepath.Dir(p)); err != nil || fi.Mode().Perm()&0o002 != 0 {
+	// Windows reports every folder as writable by everyone, so the permission
+	// bits say nothing there; who may write is in the folder's access list,
+	// which this check does not read.
+	if fi, err := os.Stat(filepath.Dir(p)); err != nil || (goos != "windows" && fi.Mode().Perm()&0o002 != 0) {
 		return nil, onboarding.ErrDockerBinary.With(errors.New("writable directory " + filepath.Dir(p)))
 	}
 	return &Exec{path: p}, nil

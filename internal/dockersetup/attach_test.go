@@ -8,8 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"path/filepath"
-	"slices"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -616,7 +615,12 @@ func TestMountsOfKeylatchsOwnStateAreRefused(t *testing.T) {
 		})
 	}
 	t.Run("the project is fine", func(t *testing.T) {
-		_, a := newAttachWorld(t, newBox(boxID, "c").mount("", project, "/workspaces/p").mount("", "/etc/ssl/certs", "/certs").mount("", "/dev/shm", "/dev/shm"))
+		b := newBox(boxID, "c").mount("", project, "/workspaces/p")
+		if runtime.GOOS != "windows" {
+			// Paths that start with a slash are not folders of the person on Windows.
+			b = b.mount("", "/etc/ssl/certs", "/certs").mount("", "/dev/shm", "/dev/shm")
+		}
+		_, a := newAttachWorld(t, b)
 		a.Stack.Protected = []string{state}
 		a.Agent = "c"
 		if err := a.Find(context.Background()); err != nil {
@@ -955,61 +959,130 @@ func TestARefusalSaysWhatToChange(t *testing.T) {
 }
 
 func TestOnWindowsADriveLetterDoesNotNeedTheSameCase(t *testing.T) {
-	old := foldPaths
-	foldPaths = true
-	t.Cleanup(func() { foldPaths = old })
+	ctx := context.Background()
 	w, a := newAttachWorld(t, newBox(boxID, "x"))
-	a.Folder = "C:/Work/My-App/src"
+	a.goos = "windows"
+	a.Folder = `C:\Work\My-App\src`
 	w.list(boxID + "\tx\tc:/work/my-app")
-	if err := a.Find(context.Background()); err != nil {
+	if err := a.Find(ctx); err != nil {
 		t.Fatal(err)
 	}
 	w, a = newAttachWorld(t, newBox(boxID, "x"))
-	a.Folder = "C:/Work/My-App"
-	w.list(boxID + "\tx\tc:/work/my-app")
-	if err := a.Find(context.Background()); err != nil {
+	a.goos = "windows"
+	a.Folder = `C:\Work\My-App`
+	w.list(boxID + "\tx\tc:\\work\\my-app\\")
+	if err := a.Find(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.FolderChecked(context.Background()); err != nil {
+	if err := a.FolderChecked(ctx); err != nil {
 		t.Fatalf("the same folder asked a question: %v", err)
 	}
-	foldPaths = false
+	if a.Title() != `the dev container for "my-app"` {
+		t.Fatalf("title = %s", a.Title())
+	}
 	w, a = newAttachWorld(t, newBox(boxID, "x"))
+	a.goos = "linux"
 	a.Folder = "/Work/App"
 	w.list(boxID + "\tx\t/work/app")
-	if err := a.Find(context.Background()); !errors.Is(err, onboarding.ErrDevContainerNone) {
-		t.Fatalf("case must matter elsewhere: %v", err)
+	if err := a.Find(ctx); !errors.Is(err, onboarding.ErrDevContainerNone) {
+		t.Fatalf("case must matter on Linux: %v", err)
 	}
 }
 
-func TestDockerDesktopsOwnPathsAreReadAsTheFoldersTheyStandFor(t *testing.T) {
-	forms := hostForms("/run/desktop/mnt/host/c/Users/me")
-	want := "C:" + filepath.FromSlash("/Users/me")
-	if !slices.Contains(forms, want) {
-		t.Fatalf("forms = %q, want %q", forms, want)
-	}
-	if got := hostForms(`D:\work`); len(got) != 1 {
-		t.Fatalf("a Windows path is its own form: %q", got)
-	}
+// onSystem returns an Attach that applies the rules of another system.
+func onSystem(t *testing.T, goos string, protected ...string) *Attach {
+	t.Helper()
 	_, a := newAttachWorld(t, newBox(boxID, "c"))
-	a.Stack.Protected = []string{"/Users/me/.config/keylatch"}
-	for _, src := range []string{"/host_mnt/Users/me", "/host_mnt/Users/me/.config/keylatch/docker"} {
-		if !a.reachesState(src) {
-			t.Errorf("%s was not refused", src)
+	a.goos = goos
+	a.Stack.Protected = protected
+	return a
+}
+
+func TestSourcesAreJudgedByTheRulesOfTheComputerTheyAreOn(t *testing.T) {
+	win := `C:\Users\Me\.config\keylatch`
+	for goos, tc := range map[string]struct {
+		protected string
+		refused   []string
+		allowed   []string
+	}{
+		"windows": {win, []string{
+			`C:\Users\Me`, `c:\users\me\.config`, `C:/USERS/ME/.CONFIG/KEYLATCH/docker`, `C:\`,
+			"/run/desktop/mnt/host/c/Users/Me", "/run/desktop/mnt/host/C/users/me/.config/keylatch",
+			"/mnt/host/c/Users",
+			// Anything else that starts with a slash is inside Docker's machine, or unknown.
+			"/var/lib/docker/volumes/x/_data", "/home", "/etc", "/proc/1", "/sys/kernel", "/boot", "/dev", "/root", "/tmp/x", "/Users/Me",
+			"/run/desktop/mnt/host/wsl/x", "/run/desktop/mnt/host/cc/x",
+			`\\server\share`, `//./pipe/docker_engine`, "relative/dir", "~/x",
+		}, []string{`C:\Users\Me\project`, `D:\work`, "/run/desktop/mnt/host/d/work", "/run/desktop/mnt/host/c/Users/Other/project"}},
+		"linux": {"/home/me/.config/keylatch", []string{
+			"/home/me", "/home/me/.config", "/home/me/.config/keylatch/docker", "/home", "/etc", "/proc/1", "/sys/kernel", "/boot", "/dev", "/root", "/Users",
+			`C:\Users`, "relative", "//server/share",
+		}, []string{"/home/me/project", "/srv/data", "/etc/ssl/certs", "/dev/shm", "/home/Me"}},
+		"darwin": {"/Users/me/.config/keylatch", []string{
+			"/Users/me", "/USERS/ME/.config", "/host_mnt/Users/me", "/host_mnt/Users/me/.config/keylatch/docker", "/Users", "/etc",
+		}, []string{"/Users/me/project", "/host_mnt/Users/me/project", "/Volumes/data"}},
+	} {
+		t.Run(goos, func(t *testing.T) {
+			a := onSystem(t, goos, tc.protected)
+			for _, src := range tc.refused {
+				if src != "" && !a.reachesState(src) {
+					t.Errorf("%q was accepted", src)
+				}
+			}
+			for _, src := range tc.allowed {
+				if a.reachesState(src) {
+					t.Errorf("%q was refused", src)
+				}
+			}
+		})
+	}
+}
+
+func TestContainerSidePathsUseSlashRulesWhateverTheSystem(t *testing.T) {
+	for _, p := range []string{"/var/lib/docker/volumes/x/_data", "/var/lib/docker", "/var/run/docker.sock", "/run/docker.sock", "/var/lib/containers/x", "/run/podman/podman.sock", "/var/run", "/run/user/1000"} {
+		if !reachesDocker(p) {
+			t.Errorf("%q is not refused", p)
 		}
 	}
-	if a.reachesState("/host_mnt/Users/me/project") {
-		t.Error("a project was refused")
+	for _, c := range []struct {
+		p, dir string
+		want   bool
+	}{
+		{"/home/vscode/.config/keylatch", "/home/vscode", true}, {"/home/vscode", "/home/vscode/.config", false},
+		{"/home/vscodes", "/home/vscode", false}, {"/a", "/", true}, {"/a/b", "/a/", true}, {`\a\b`, "/a", false},
+	} {
+		if got := within(c.p, c.dir); got != c.want {
+			t.Errorf("within(%q, %q) = %v", c.p, c.dir, got)
+		}
+	}
+	// Mounts in the container, on a Windows computer.
+	for _, dest := range []string{"/home/vscode", "/home", "/home/vscode/.config", "/home/vscode/.config/keylatch", "/home/vscode/.bashrc"} {
+		w, a := newAttachWorld(t, newBox(boxID, "c").mount("", `C:\proj`, dest))
+		a.goos, a.Agent = "windows", "c"
+		a.Stack.Protected = []string{`C:\Users\Me\.config\keylatch`}
+		if err := a.Find(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Connect(context.Background()); !errors.Is(err, onboarding.ErrContainerHostFolder) || execCall(w) != nil {
+			t.Errorf("%s: %v", dest, err)
+		}
 	}
 }
 
-func TestCapitalsDoNotMatterWhereFileNamesIgnoreThem(t *testing.T) {
-	old := foldPaths
-	foldPaths = true
-	t.Cleanup(func() { foldPaths = old })
-	_, a := newAttachWorld(t, newBox(boxID, "c"))
-	a.Stack.Protected = []string{"/Users/Me/.config/keylatch"}
-	if !a.reachesState("/users/me") || !a.reachesState("/USERS") || !a.reachesState("/PROC/1") {
-		t.Fatal("a different spelling got past")
+func TestOnWindowsAMountOfTheVMOrAnUnknownPlaceRefusesTheContainer(t *testing.T) {
+	for _, src := range []string{"/var/lib/docker/volumes/x/_data", "/sys/kernel", "/proc/1", "/home", "/tmp/data"} {
+		_, a := newAttachWorld(t, newBox(boxID, "c").mount("", src, "/mnt/x"))
+		a.goos = "windows"
+		a.Agent = "c"
+		if err := a.Find(context.Background()); !errors.Is(err, onboarding.ErrContainerControlsDocker) {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+	_, a := newAttachWorld(t, newBox(boxID, "c").mount("", "/run/desktop/mnt/host/d/work", "/w").mount("", `D:\more`, "/m"))
+	a.goos = "windows"
+	a.Agent = "c"
+	a.Stack.Protected = []string{`C:\Users\Me\.config\keylatch`}
+	if err := a.Find(context.Background()); err != nil {
+		t.Fatalf("projects on another drive were refused: %v", err)
 	}
 }
