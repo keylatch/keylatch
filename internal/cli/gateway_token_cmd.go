@@ -135,8 +135,11 @@ With --out or --save the token is not printed. Any capability needs your approva
 			// A token without capabilities reaches nothing; any capability
 			// widens what its holder can do, so a human approves it.
 			if len(allow) > 0 {
-				if _, err := requirePresence(c.Context(), presence.ActionGatewayToken,
-					"Allow gateway token for %q: %s, ttl %s, max uses %d", actor, strings.Join(allow, ", "), ttl, maxUses); err != nil {
+				summary := fmt.Sprintf("Allow gateway token for %q: %s, ttl %s, max uses %d", actor, strings.Join(allow, ", "), ttl, maxUses)
+				if !renewUntil.IsZero() {
+					summary += fmt.Sprintf(", kept alive by use for up to %s (it ends after %s unused)", renewFor, ttl)
+				}
+				if _, err := requirePresence(c.Context(), presence.ActionGatewayToken, "%s", summary); err != nil {
 					return err
 				}
 			}

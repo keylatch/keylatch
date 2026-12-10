@@ -1366,6 +1366,23 @@
       ]
     },
     {
+      "path": "keylatch setup devcontainer",
+      "hidden": false,
+      "test": "internal/cli:TestSetupDevContainerFinishesAfterARequestFromInsideAndChangesNoProjectFile",
+      "flags": []
+    },
+    {
+      "path": "keylatch setup docker",
+      "hidden": false,
+      "test": "internal/cli:TestSetupDockerFinishesAfterARealRequestAndAsksNothingTheSecondTime",
+      "flags": [
+        {
+          "name": "--agent",
+          "test": "internal/cli:TestSetupDockerAgentConnectsTheNamedContainer"
+        }
+      ]
+    },
+    {
       "path": "keylatch setup vault",
       "hidden": false,
       "test": "internal/cli:TestSetupVault_NonInteractive",

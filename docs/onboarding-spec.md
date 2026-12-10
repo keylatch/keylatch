@@ -126,19 +126,53 @@ A build without the list, such as a development build, does not suggest the desk
 | admin_required | This change needs an admin session. Run setup yourself in a terminal instead. | keylatch setup |
 | agent_session | Setup must be run by you in a terminal, not inside an AI session. | keylatch setup |
 | agent_setup_failed | The agent's settings could not be changed. | keylatch setup agent &lt;name&gt; |
+| attach_gateway | Keylatch is not running in Docker yet. Set it up first. | keylatch setup docker |
 | broker_adopt_failed | Your secrets could not be moved into the broker store. | keylatch broker adopt |
 | broker_busy | The broker install is already waiting for your answer. | keylatch doctor |
 | broker_cooldown | The broker install was declined a moment ago. Wait a minute before asking again. | keylatch setup broker |
 | broker_install_failed | The system broker could not be installed. | keylatch setup broker |
 | broker_unavailable | The system broker is not available on this machine. Keylatch runs in in-user mode instead. | keylatch doctor |
+| cancelled | Setup was stopped before it finished. | keylatch setup |
+| cannot_check | Keylatch could not check what is already set up, so it changed nothing. Run docker info: if it shows an error, fix that first. Then run keylatch setup docker again. | keylatch setup docker |
 | check_failed | The check found problems. | keylatch doctor --fix |
 | config_unreadable | Keylatch could not read its configuration file. | keylatch doctor --fix |
 | connect_key_missing | The key for this provider was not found where you said it is. | keylatch connection add |
 | connect_replace | This provider is already connected. Replacing its key needs you in a terminal. | keylatch connection add &lt;provider&gt; |
 | connect_retry | The key was saved, but the provider could not be reached to check it. Check it again in a moment. | keylatch doctor |
 | connect_verify_failed | Keylatch could not add this connection or could not verify it with the provider, so nothing was saved. | keylatch connection add |
+| container_connect | Keylatch could not connect the container to its network. | keylatch setup docker --agent &lt;container&gt; |
+| container_controls_docker | This container controls Docker, so Keylatch cannot protect your keys from it. | keylatch setup docker --agent &lt;container&gt; |
+| container_declined | You chose not to connect this container. Run this again and type yes to connect it. | keylatch setup docker --agent &lt;container&gt; |
+| container_deliver | Keylatch could not put the pass in the container. Its user needs a home folder it can write to. | keylatch setup docker --agent &lt;container&gt; |
+| container_folder | This dev container belongs to another folder than this one. | keylatch setup devcontainer |
+| container_host_folder | A folder of your computer is mounted where Keylatch would put the pass. Use a Docker volume there, or stop mounting that folder, then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_link | A file Keylatch must write in the container is a link that leads elsewhere. Replace the link with a plain file or folder inside the user's home (the shell profile, or ~/.config/keylatch), then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_no_curl | The container has no curl, so Keylatch could not send the test request from inside. Install curl in it, then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_none | That container is not running. Start it, then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_user | Keylatch could not tell which user works in the container. | keylatch setup docker --agent &lt;container&gt; |
+| container_weak | Docker's safety checks are turned off for this container. Run this again and type yes, or start the container without the option that turns them off. | keylatch setup docker --agent &lt;container&gt; |
+| devcontainer_none | No running dev container was found for this folder. Start it from your editor, then run this in the project folder. | keylatch setup devcontainer |
+| devcontainer_several | More than one dev container is running for this folder. Choose one. | keylatch setup devcontainer |
+| docker_binary | Keylatch will not run the docker program it found, because it is a relative path or sits in a folder anyone can write to. | keylatch setup docker |
+| docker_busy | Another Docker setup is already running. Wait for it to end. | keylatch setup docker |
+| docker_folder | Keylatch's Docker folder is not a plain folder. Remove it, then run this again. | keylatch setup docker |
+| docker_image | Keylatch could not be downloaded. Check your internet connection. | keylatch setup docker |
+| docker_key_rejected | The service did not accept the key, or could not be reached. Run this again and check the key. | keylatch setup docker |
+| docker_missing | Docker is not installed. Install Docker, then run this again. | keylatch setup docker |
+| docker_network | Docker has no free address range left for Keylatch. Remove a Docker network you no longer use. | keylatch setup docker |
+| docker_no_token | No pass for your agents was created. It is made only when you type yes. | keylatch setup docker |
+| docker_old | Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again. | keylatch setup docker |
+| docker_override | A compose override file is in Keylatch's Docker folder, and Keylatch does not run with one. Remove it, then run this again. | keylatch setup docker |
+| docker_program | Keylatch found docker.exe outside Program Files. Confirm that it is yours, then run this again. | keylatch setup docker |
+| docker_remote | Docker here is on another computer. Keylatch only sets up Docker on this computer. | keylatch setup docker |
+| docker_socket | Docker is reached through a socket Keylatch does not know. Check that it is yours and confirm it, or run this again. | keylatch setup docker |
+| docker_socket_owner | The Docker socket belongs to another user, so Keylatch will not use it. | keylatch setup docker |
+| docker_start | Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker. | keylatch setup docker |
+| docker_stopped | Docker is not running, or you may not use it. Start Docker, then run this again. | keylatch setup docker |
 | docker_token_missing | No gateway token was issued for the agents in other containers. | docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; |
+| docker_try_failed | The test request did not work. | keylatch setup docker |
 | docker_unhealthy | The gateway in the container is not healthy. | docker compose logs keylatch |
+| docker_vault_login | Your vault did not accept the login. Run this again and check what you paste. | keylatch setup docker |
 | gateway_not_running | The gateway is not running. | keylatch gateway up |
 | input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
 | key_required | Paste the provider's key to connect it. | keylatch connection add &lt;provider&gt; |
@@ -147,6 +181,7 @@ A build without the list, such as a development build, does not suggest the desk
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
 | request_invalid | The app sent a request that could not be read. Restart the app and try again. | keylatch doctor |
 | setup_flag | A setup option is not valid here. | keylatch setup |
+| terminal_required | This command asks you questions, so run it yourself in a terminal. | keylatch setup docker |
 | try_busy | A test request is already running. Wait for it to finish. | keylatch doctor |
 | try_failed | The test request failed. | keylatch doctor |
 | try_not_runnable | This provider has no generic test request. Run the provider's own tool with the run command instead. | keylatch run &lt;connection&gt; -- &lt;provider command&gt; |

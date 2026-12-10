@@ -430,6 +430,34 @@ func TestHandler_SubstitutionHostOverrideBlocked(t *testing.T) {
 	}
 }
 
+func TestHandler_HostIsGatewayOwnAddress(t *testing.T) {
+	cases := []struct {
+		name, host, fwd string
+		want            int
+	}{
+		{"own address", "172.30.0.2:7878", "", http.StatusOK},
+		{"other address", "172.30.0.3:7878", "", http.StatusBadRequest},
+		{"other port", "172.30.0.2:80", "", http.StatusBadRequest},
+		{"name", "gateway.internal:7878", "", http.StatusBadRequest},
+		{"forwarded host", "172.30.0.2:7878", "attacker.example", http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := scNewHarness(t, nil)
+			h.srv.opts.Bind = "172.30.0.2:7878"
+			req := httptest.NewRequest(http.MethodPost, scRoutePath, strings.NewReader("{}"))
+			req.Header.Set("Authorization", "Bearer "+h.mint(t, nil))
+			req.Host = tc.host
+			if tc.fwd != "" {
+				req.Header.Set("X-Forwarded-Host", tc.fwd)
+			}
+			if rr := h.do(t, req); rr.Code != tc.want {
+				t.Fatalf("got %d %s", rr.Code, rr.Body.String())
+			}
+		})
+	}
+}
+
 func TestHandler_BodyLimits(t *testing.T) {
 	h := scNewHarness(t, nil)
 	h.route(t).MaxBodyBytes = 8

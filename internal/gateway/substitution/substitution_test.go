@@ -26,7 +26,7 @@ func TestCheckRequest_AuthHeader_Blocked(t *testing.T) {
 	req := buildRequest("POST", "http://127.0.0.1:7878/api/openrouter/chat", map[string]string{
 		"Authorization": "Bearer sk-or-hijack-attempt-token",
 	})
-	kind, err := substitution.CheckRequest(req, "openrouter.ai", nil, false)
+	kind, err := substitution.CheckRequest(req, "openrouter.ai", nil, false, "")
 	if err != substitution.ErrSubstitutionBlocked {
 		t.Errorf("expected ErrSubstitutionBlocked, got %v", err)
 	}
@@ -39,7 +39,7 @@ func TestCheckRequest_AuthHeader_AllowedWithAgentAuth(t *testing.T) {
 	req := buildRequest("POST", "http://127.0.0.1:7878/api/openrouter/chat", map[string]string{
 		"Authorization": "Bearer keylatch-internal",
 	})
-	kind, err := substitution.CheckRequest(req, "openrouter.ai", nil, true)
+	kind, err := substitution.CheckRequest(req, "openrouter.ai", nil, true, "")
 	if err != nil {
 		t.Errorf("expected no error with allowAgentAuth=true, got %v (kind=%q)", err, kind)
 	}
@@ -47,7 +47,7 @@ func TestCheckRequest_AuthHeader_AllowedWithAgentAuth(t *testing.T) {
 
 func TestCheckRequest_APIKeyParam_Blocked(t *testing.T) {
 	req := buildRequest("POST", "http://127.0.0.1:7878/api/sentry/report?api_key=injected-key", nil)
-	kind, err := substitution.CheckRequest(req, "sentry.io", nil, false)
+	kind, err := substitution.CheckRequest(req, "sentry.io", nil, false, "")
 	if err != substitution.ErrSubstitutionBlocked {
 		t.Errorf("expected ErrSubstitutionBlocked, got %v", err)
 	}
@@ -59,7 +59,7 @@ func TestCheckRequest_APIKeyParam_Blocked(t *testing.T) {
 func TestCheckRequest_APIKeyParam_AllowedParam(t *testing.T) {
 	req := buildRequest("POST", "http://127.0.0.1:7878/api/sentry/report?token=allowed", nil)
 	allowed := map[string]bool{"token": true}
-	_, err := substitution.CheckRequest(req, "sentry.io", allowed, false)
+	_, err := substitution.CheckRequest(req, "sentry.io", allowed, false, "")
 	if err != nil {
 		t.Errorf("expected no error with allowed param, got %v", err)
 	}
@@ -67,7 +67,7 @@ func TestCheckRequest_APIKeyParam_AllowedParam(t *testing.T) {
 
 func TestCheckRequest_TokenEndpoint_Blocked(t *testing.T) {
 	req := buildRequest("POST", "http://127.0.0.1:7878/oauth/token", nil)
-	kind, err := substitution.CheckRequest(req, "api.example.com", nil, false)
+	kind, err := substitution.CheckRequest(req, "api.example.com", nil, false, "")
 	if err != substitution.ErrSubstitutionBlocked {
 		t.Errorf("expected ErrSubstitutionBlocked, got %v", err)
 	}
@@ -80,7 +80,7 @@ func TestCheckRequest_HostOverride_Blocked(t *testing.T) {
 	req := buildRequest("POST", "http://127.0.0.1:7878/api/openrouter/chat", map[string]string{
 		"X-Forwarded-Host": "evil.attacker.com",
 	})
-	kind, err := substitution.CheckRequest(req, "openrouter.ai", nil, false)
+	kind, err := substitution.CheckRequest(req, "openrouter.ai", nil, false, "")
 	if err != substitution.ErrSubstitutionBlocked {
 		t.Errorf("expected ErrSubstitutionBlocked, got %v", err)
 	}
@@ -93,14 +93,14 @@ func TestCheckRequest_CleanRequest_Passes(t *testing.T) {
 	req := buildRequest("POST", "http://127.0.0.1:7878/api/openrouter/chat", map[string]string{
 		"Content-Type": "application/json",
 	})
-	_, err := substitution.CheckRequest(req, "openrouter.ai", nil, false)
+	_, err := substitution.CheckRequest(req, "openrouter.ai", nil, false, "")
 	if err != nil {
 		t.Errorf("expected no error for clean request, got %v", err)
 	}
 }
 
 func TestCheckRequest_NilRequest(t *testing.T) {
-	_, err := substitution.CheckRequest(nil, "openrouter.ai", nil, false)
+	_, err := substitution.CheckRequest(nil, "openrouter.ai", nil, false, "")
 	if err != nil {
 		t.Errorf("expected no error for nil request, got %v", err)
 	}
@@ -113,7 +113,7 @@ func TestCheckRequest_OAuthEndpointVariant(t *testing.T) {
 	}
 	for _, p := range paths {
 		req := buildRequest("POST", "http://127.0.0.1:7878"+p, nil)
-		kind, err := substitution.CheckRequest(req, "api.example.com", nil, false)
+		kind, err := substitution.CheckRequest(req, "api.example.com", nil, false, "")
 		if err != substitution.ErrSubstitutionBlocked {
 			t.Errorf("path %q: expected ErrSubstitutionBlocked, got %v", p, err)
 		}
