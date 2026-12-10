@@ -535,3 +535,14 @@ func TestSetupDevContainerBudgetHoldsWithEveryQuestionAsked(t *testing.T) {
 	assert.Equal(t, 2, screen.asks)
 	assert.Zero(t, screen.secrets)
 }
+
+func TestTheDockerProgramIsCheckedBeforeAnythingIsRunOrAsked(t *testing.T) {
+	w := newAttachWorld(t, &ctr{name: "app"})
+	attachFixture(t, w)
+	st, err := dockerStack(w)
+	require.NoError(t, err)
+	assert.Equal(t, "program", dockerPlan(st, io.Discard).Checks[0].ID)
+	at := &dockersetup.Attach{Stack: st, Next: "keylatch setup devcontainer"}
+	assert.Equal(t, "program", attachPlan(at, st, &countingScreen{}, io.Discard).Checks[0].ID)
+	assert.NoError(t, st.Program(), "a docker without a path of its own is not asked about")
+}

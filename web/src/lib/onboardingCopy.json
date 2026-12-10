@@ -478,6 +478,11 @@
       "next": "keylatch setup docker"
     },
     {
+      "code": "docker_program",
+      "message": "Keylatch found docker.exe outside Program Files. Confirm that it is yours, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "docker_remote",
       "message": "Docker here is on another computer. Keylatch only sets up Docker on this computer.",
       "next": "keylatch setup docker"
