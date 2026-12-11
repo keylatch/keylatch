@@ -1,0 +1,85 @@
+#!/bin/sh
+# Managed by keylatch. Do not edit.
+# Runs gh through the local proxy as the account that owns the repository:
+# from -R/--repo, GH_REPO, the repository named by "gh api" or "gh repo", or the
+# origin remote. The token is read from its file on every run.
+known() {
+	case $(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z') in
+	acme) printf '%s\n' acme ;;
+	globex-co) printf '%s\n' Globex-Co ;;
+	esac
+}
+
+owner_of() {
+	v=$1
+	case $v in
+		https://github.com/*|http://github.com/*) v=${v#*://github.com/} ;;
+		ssh://git@github.com/*) v=${v#ssh://git@github.com/} ;;
+		git@github.com:*) v=${v#git@github.com:} ;;
+		github.com/*) v=${v#github.com/} ;;
+	esac
+	printf '%s\n' "${v%%/*}"
+}
+
+spec=
+expect=
+for a in "$@"; do
+	if [ -n "$expect" ]; then spec=$a; break; fi
+	case $a in
+		--) break ;;
+		-R|--repo) expect=1 ;;
+		--repo=*) spec=${a#--repo=}; break ;;
+		-R?*) spec=${a#-R}; break ;;
+	esac
+done
+[ -n "$spec" ] || spec=${GH_REPO-}
+if [ -z "$spec" ]; then
+	case ${1-} in
+		api)
+			for a in "$@"; do
+				case $a in
+					repos/*) spec=${a#repos/}; break ;;
+					/repos/*) spec=${a#/repos/}; break ;;
+				esac
+			done ;;
+		repo)
+			skip=1
+			for a in "$@"; do
+				if [ -n "$skip" ]; then skip=; continue; fi
+				case $a in
+					-*) ;;
+					*/*) spec=$a; break ;;
+				esac
+			done ;;
+	esac
+fi
+if [ -z "$spec" ]; then
+	spec=$(git remote get-url origin 2>/dev/null) || spec=
+fi
+
+if [ -n "$spec" ]; then
+	owner=$(known "$(owner_of "$spec")")
+	if [ -z "$owner" ]; then
+		echo "keylatch: this VM has no access to the owner of that repository" >&2
+		exit 1
+	fi
+else
+	owner=''
+	if [ -z "$owner" ]; then
+		echo "keylatch: name the repository with -R OWNER/REPO" >&2
+		exit 1
+	fi
+fi
+
+IFS= read -r token < '/home/dev/.config/keylatch/token' || { echo "keylatch: cannot read the token file" >&2; exit 1; }
+case $token in
+	''|*[!A-Za-z0-9._~-]*) echo "keylatch: the token file has an unexpected format" >&2; exit 1 ;;
+esac
+
+unset http_proxy HTTP_PROXY https_proxy all_proxy ALL_PROXY no_proxy NO_PROXY GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+HTTPS_PROXY="http://$owner:$token@127.0.0.1:7879"
+GH_HOST=github.com
+GH_TOKEN=keylatch-placeholder
+SSL_CERT_FILE='/home/dev/.config/keylatch/proxy-ca.pem'
+export HTTPS_PROXY GH_HOST GH_TOKEN SSL_CERT_FILE
+exec '/usr/bin/gh' "$@"

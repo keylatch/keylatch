@@ -77,6 +77,12 @@ type mintHarness struct {
 	noCapJW string
 	// mintAs is a mint-capable token issued to the given caller kind.
 	mintAs func(kind callerkind.Kind, llm bool) string
+	// limitedAs is a token limited to repos, issued to the given caller kind.
+	limitedAs func(kind callerkind.Kind, repos ...string) string
+	// limitedVia is limitedAs with the way the person approved it.
+	limitedVia func(kind callerkind.Kind, approval string, repos ...string) string
+	signing    []byte
+	storePath  string
 }
 
 func newMintHarness(t *testing.T, policy *config.GitHubAppMintPolicy, withAudit bool) *mintHarness {
@@ -149,7 +155,15 @@ func newMintHarnessInfo(t *testing.T, policy *config.GitHubAppMintPolicy, withAu
 		}
 		return j
 	}
-	return &mintHarness{srv: srv, gh: gh, jwt: mintJWT(MintGitHubCapability), noCapJW: mintJWT("openrouter.chat_completion"), mintAs: mintAs}
+	limitedVia := func(kind callerkind.Kind, approval string, repos ...string) string {
+		j, _, err := token.Mint(token.TokenSpec{Actor: "sbx-box", Capabilities: []string{token.MintRepositoryCapability}, Repositories: repos, TTL: time.Hour, SigningKey: signing, StorePath: storePath, Caller: kind, Approval: approval})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	limitedAs := func(kind callerkind.Kind, repos ...string) string { return limitedVia(kind, "tty+polkit", repos...) }
+	return &mintHarness{srv: srv, gh: gh, jwt: mintJWT(MintGitHubCapability), noCapJW: mintJWT("openrouter.chat_completion"), mintAs: mintAs, limitedAs: limitedAs, limitedVia: limitedVia, signing: signing, storePath: storePath}
 }
 
 func (h *mintHarness) post(bearer, body string) *httptest.ResponseRecorder {

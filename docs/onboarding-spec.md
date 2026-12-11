@@ -126,27 +126,83 @@ A build without the list, such as a development build, does not suggest the desk
 | admin_required | This change needs an admin session. Run setup yourself in a terminal instead. | keylatch setup |
 | agent_session | Setup must be run by you in a terminal, not inside an AI session. | keylatch setup |
 | agent_setup_failed | The agent's settings could not be changed. | keylatch setup agent &lt;name&gt; |
+| attach_gateway | Keylatch is not running in Docker yet. Set it up first. | keylatch setup docker |
 | broker_adopt_failed | Your secrets could not be moved into the broker store. | keylatch broker adopt |
 | broker_busy | The broker install is already waiting for your answer. | keylatch doctor |
 | broker_cooldown | The broker install was declined a moment ago. Wait a minute before asking again. | keylatch setup broker |
 | broker_install_failed | The system broker could not be installed. | keylatch setup broker |
 | broker_unavailable | The system broker is not available on this machine. Keylatch runs in in-user mode instead. | keylatch doctor |
+| cancelled | Setup was stopped before it finished. | keylatch setup |
+| cannot_check | Keylatch could not check what is already set up, so it changed nothing. Run docker info: if it shows an error, fix that first. Then run keylatch setup docker again. | keylatch setup docker |
 | check_failed | The check found problems. | keylatch doctor --fix |
 | config_unreadable | Keylatch could not read its configuration file. | keylatch doctor --fix |
 | connect_key_missing | The key for this provider was not found where you said it is. | keylatch connection add |
 | connect_replace | This provider is already connected. Replacing its key needs you in a terminal. | keylatch connection add &lt;provider&gt; |
 | connect_retry | The key was saved, but the provider could not be reached to check it. Check it again in a moment. | keylatch doctor |
 | connect_verify_failed | Keylatch could not add this connection or could not verify it with the provider, so nothing was saved. | keylatch connection add |
+| container_connect | Keylatch could not connect the container to its network. | keylatch setup docker --agent &lt;container&gt; |
+| container_controls_docker | This container controls Docker, so Keylatch cannot protect your keys from it. | keylatch setup docker --agent &lt;container&gt; |
+| container_declined | You chose not to connect this container. Run this again and type yes to connect it. | keylatch setup docker --agent &lt;container&gt; |
+| container_deliver | Keylatch could not put the pass in the container. Its user needs a home folder it can write to. | keylatch setup docker --agent &lt;container&gt; |
+| container_folder | This dev container belongs to another folder than this one. | keylatch setup devcontainer |
+| container_host_folder | A folder of your computer is mounted where Keylatch would put the pass. Use a Docker volume there, or stop mounting that folder, then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_link | A file Keylatch must write in the container is a link that leads elsewhere. Replace the link with a plain file or folder inside the user's home (the shell profile, or ~/.config/keylatch), then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_no_curl | The container has no curl, so Keylatch could not send the test request from inside. Install curl in it, then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_none | That container is not running. Start it, then run this again. | keylatch setup docker --agent &lt;container&gt; |
+| container_user | Keylatch could not tell which user works in the container. | keylatch setup docker --agent &lt;container&gt; |
+| container_weak | Docker's safety checks are turned off for this container. Run this again and type yes, or start the container without the option that turns them off. | keylatch setup docker --agent &lt;container&gt; |
+| devcontainer_none | No running dev container was found for this folder. Start it from your editor, then run this in the project folder. | keylatch setup devcontainer |
+| devcontainer_several | More than one dev container is running for this folder. Choose one. | keylatch setup devcontainer |
+| docker_binary | Keylatch will not run the docker program it found, because it is a relative path or sits in a folder anyone can write to. | keylatch setup docker |
+| docker_busy | Another Docker setup is already running. Wait for it to end. | keylatch setup docker |
+| docker_folder | Keylatch's Docker folder is not a plain folder. Remove it, then run this again. | keylatch setup docker |
+| docker_image | Keylatch could not be downloaded. Check your internet connection. | keylatch setup docker |
+| docker_key_rejected | The service did not accept the key, or could not be reached. Run this again and check the key. | keylatch setup docker |
+| docker_missing | Docker is not installed. Install Docker, then run this again. | keylatch setup docker |
+| docker_network | Docker has no free address range left for Keylatch. Remove a Docker network you no longer use. | keylatch setup docker |
+| docker_no_token | No pass for your agents was created. It is made only when you type yes. | keylatch setup docker |
+| docker_old | Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again. | keylatch setup docker |
+| docker_override | A compose override file is in Keylatch's Docker folder, and Keylatch does not run with one. Remove it, then run this again. | keylatch setup docker |
+| docker_program | Keylatch found docker.exe outside Program Files. Confirm that it is yours, then run this again. | keylatch setup docker |
+| docker_remote | Docker here is on another computer. Keylatch only sets up Docker on this computer. | keylatch setup docker |
+| docker_socket | Docker is reached through a socket Keylatch does not know. Check that it is yours and confirm it, or run this again. | keylatch setup docker |
+| docker_socket_owner | The Docker socket belongs to another user, so Keylatch will not use it. | keylatch setup docker |
+| docker_start | Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker. | keylatch setup docker |
+| docker_stopped | Docker is not running, or you may not use it. Start Docker, then run this again. | keylatch setup docker |
 | docker_token_missing | No gateway token was issued for the agents in other containers. | docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; |
+| docker_try_failed | The test request did not work. | keylatch setup docker |
 | docker_unhealthy | The gateway in the container is not healthy. | docker compose logs keylatch |
+| docker_vault_login | Your vault did not accept the login. Run this again and check what you paste. | keylatch setup docker |
 | gateway_not_running | The gateway is not running. | keylatch gateway up |
+| github_cannot_check | The connection was saved, but GitHub could not be asked to check it. | keylatch doctor |
+| github_exists | A GitHub connection already exists, so it was left as it is. | keylatch setup github --replace |
+| github_failed | GitHub did not complete the connection, so nothing was saved. | keylatch setup github |
+| github_no_access | GitHub gave access to no repository. Install the App on the repositories you need at github.com/settings/installations, or connect again. | keylatch setup github --replace |
+| github_no_repos | The GitHub App has no repository to use. Choose at least one when you install it. | keylatch setup github |
+| github_not_approved | The new GitHub App was not saved because it was not approved. | keylatch setup github |
+| github_not_connected | GitHub is not connected. | keylatch setup github |
+| github_not_installed | The GitHub App was created but not installed on a repository in time, so nothing was saved. | keylatch setup github |
+| github_partial | Some repositories do not work. | keylatch setup github |
+| github_timeout | GitHub did not answer within ten minutes, so nothing was saved. | keylatch setup github |
 | input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
 | key_required | Paste the provider's key to connect it. | keylatch connection add &lt;provider&gt; |
 | keychain_unavailable | The OS keychain is locked or not available. On macOS, unlock the login keychain in Keychain Access; on Linux, start a keyring such as GNOME Keyring or KWallet. Otherwise choose 1Password or Bitwarden. | keylatch setup vault |
 | no_agents | No agent was found on this machine. | keylatch setup agent &lt;name&gt; |
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
 | request_invalid | The app sent a request that could not be read. Restart the app and try again. | keylatch doctor |
+| sbx_callers | The gateway's mint_policy does not accept a pass approved at a terminal alone: add "human" to its callers, then run this again. | keylatch gateway status |
+| sbx_choice_invalid | No repository was chosen. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_missing | Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_no_curl | The sandbox has no curl command, so the pass could not be tested. Install curl in the sandbox, then run this again. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_not_approved | The GitHub pass was not given because it was not approved. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_not_reached | The sandbox could not reach the repository with the pass. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_pass_missing | The sandbox has no working GitHub pass. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_policy | The gateway's GitHub policy does not let this repository get a pass. | keylatch gateway status |
+| sbx_register_failed | The GitHub pass could not be put in place, so it was removed. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_sandbox_not_found | There is no sandbox with that name. | keylatch setup sbx &lt;sandbox&gt; |
+| sbx_unsupported | Connecting a sandbox works on Linux and macOS; this computer is not supported yet. | keylatch setup |
 | setup_flag | A setup option is not valid here. | keylatch setup |
+| terminal_required | This command asks you questions, so run it yourself in a terminal. | keylatch setup docker |
 | try_busy | A test request is already running. Wait for it to finish. | keylatch doctor |
 | try_failed | The test request failed. | keylatch doctor |
 | try_not_runnable | This provider has no generic test request. Run the provider's own tool with the run command instead. | keylatch run &lt;connection&gt; -- &lt;provider command&gt; |
@@ -158,6 +214,28 @@ A build without the list, such as a development build, does not suggest the desk
 | vault_not_found | Keylatch could not find the vault you chose. Install its command line tool, or pick another vault. | keylatch setup vault |
 | vault_setup_failed | The vault could not be set up. | keylatch setup vault |
 | vault_unknown | That vault is not one of keychain, 1password or bitwarden. | keylatch setup vault |
+| vm_certificate | &#123;name&#125; does not trust the Keylatch certificate. | keylatch setup vm &lt;destination&gt; |
+| vm_choice | That is not one of the numbers shown. | keylatch setup vm &lt;destination&gt; |
+| vm_destination | The destination must look like user@host, for example me@devbox. | keylatch setup vm &lt;destination&gt; |
+| vm_host_checks | Your SSH settings for &#123;name&#125; turn host key checking off. Turn it on to continue. | keylatch setup vm &lt;destination&gt; |
+| vm_host_key | The host keys &#123;name&#125; reports are not the key your SSH accepted, so nothing was set up. | keylatch setup vm &lt;destination&gt; |
+| vm_install_failed | The settings could not be put on &#123;name&#125;. | keylatch setup vm &lt;destination&gt; |
+| vm_jump_host | &#123;name&#125; is reached through a jump host or a proxy command, which this command does not support. | keylatch setup vm &lt;destination&gt; |
+| vm_key_refused | &#123;name&#125; did not accept the Keylatch key, or its host key could not be read. | keylatch setup vm &lt;destination&gt; |
+| vm_listener_down | Keylatch is not serving &#123;name&#125; yet. Restart the gateway so it picks up the change. | keylatch gateway up |
+| vm_locked | Keylatch is locked on this computer. | keylatch doctor |
+| vm_name_taken | A VM called &#123;name&#125; is already set up for a different user or address. Give this one another name, for example with a Host entry in your SSH settings. | keylatch setup vm &lt;destination&gt; |
+| vm_no_git | Git is not installed on &#123;name&#125;. Install it there, then run this again. | keylatch setup vm &lt;destination&gt; |
+| vm_no_port | &#123;name&#125; has no free port for the connection. | keylatch setup vm &lt;destination&gt; |
+| vm_no_reach | &#123;name&#125; cannot reach Keylatch on this computer. | keylatch setup vm &lt;destination&gt; |
+| vm_not_approved | &#123;name&#125; was not given access, so nothing was changed. | keylatch setup vm &lt;destination&gt; |
+| vm_not_set_up | &#123;name&#125; is not set up. | keylatch setup vm &lt;destination&gt; |
+| vm_repository | &#123;name&#125; cannot use &#123;repository&#125;. | keylatch setup vm &lt;destination&gt; |
+| vm_service_failed | The background connection to &#123;name&#125; could not be started. | keylatch setup vm &lt;destination&gt; |
+| vm_token_rejected | &#123;name&#125; was turned away: its token has expired or was revoked. | keylatch setup vm &lt;destination&gt; |
+| vm_too_many | One VM can use at most 16 repositories. Choose fewer. | keylatch setup vm &lt;destination&gt; |
+| vm_tunnel_down | The connection to &#123;name&#125; is down. | keylatch setup vm &lt;destination&gt; |
+| vm_unreachable | &#123;name&#125; could not be reached over SSH. Check that it is on and that you can sign in to it. | keylatch setup vm &lt;destination&gt; |
 
 ### Text that depends on the release
 

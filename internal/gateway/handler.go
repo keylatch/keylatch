@@ -323,7 +323,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del("X-Api-Key")
 
 	// Step 6a: Substitution prevention.
-	if kind, subErr := substitution.CheckRequest(r, rt.UpstreamHost, rt.AllowedParams, false); subErr != nil {
+	if kind, subErr := substitution.CheckRequest(r, rt.UpstreamHost, rt.AllowedParams, false, s.opts.Bind); subErr != nil {
 		writeError(w, http.StatusBadRequest, "substitution_blocked", "substitution attempt detected")
 		s.logAudit(ctx, audit.ActionSubstitutionBlocked, audit.OutcomeDenied, map[string]any{
 			"kind": kind,

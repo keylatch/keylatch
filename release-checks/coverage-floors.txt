@@ -48,5 +48,7 @@ scripts/notices exempt main package
 internal/ci/citest exempt test helper
 internal/mintsession/mintsessiontest exempt test helper
 tests/fakes/bw exempt fake bw executable for the backend and container tests
+tests/fakes/openrouter exempt fake OpenRouter executable for the Docker end-to-end tests
 internal/presence/presencetest exempt test helper
 internal/oskeystore/oskeystoretest exempt test helper
+internal/githubapp/githubapptest exempt test helper

@@ -171,6 +171,15 @@ func Require(ctx context.Context, action Action, summary string) (Proof, error) 
 	return r.Require(ctx, action, summary)
 }
 
+// PlatformAvailable reports that the default Requirer has a platform
+// confirmation (polkit, Touch ID, Windows Hello) to ask after the terminal.
+// It cannot tell whether that confirmation will run when asked.
+func PlatformAvailable() bool {
+	defaultMu.RLock()
+	defer defaultMu.RUnlock()
+	return defaultR.Platform != nil
+}
+
 // SetDefault replaces the default Requirer and returns a function that
 // restores the previous one. It exists for tests and panics outside them.
 func SetDefault(r *Requirer) (restore func()) {

@@ -1,3 +1,5 @@
 # Embedded and executable scripts must keep LF endings on every platform.
 *.sh text eol=lf
 internal/guard/scripts/* text eol=lf
+# The rendered guest files are compared byte for byte.
+internal/vmguest/testdata/* text eol=lf

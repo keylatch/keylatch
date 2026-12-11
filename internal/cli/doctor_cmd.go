@@ -238,6 +238,7 @@ Exit codes:
 	cmd.Flags().Bool("paths", false, "show the well-known Keylatch paths")
 	cmd.Flags().Bool("sandbox", false, "report what this host lets the contained runtime do: namespaces, Landlock, seccomp and cgroups")
 	cmd.MarkFlagsMutuallyExclusive("agents", "agent-socket-probe", "sandbox")
+	cmd.AddCommand(newDoctorVMCmd())
 	// NOTE: --connection flag for gateway scoping is deferred.
 
 	return cmd

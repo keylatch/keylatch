@@ -78,6 +78,7 @@
         "guides/ci",
         "guides/scripts",
         "guides/vm-github-access",
+        "guides/docker-sandboxes",
         "guides/egress-sessions",
         "guides/machine-credentials",
         "guides/broker",
