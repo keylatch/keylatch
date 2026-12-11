@@ -4460,13 +4460,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Used by:
 
-- Go golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2
-- Go golang.org/x/net v0.62.0
+- Go golang.org/x/crypto v0.60.0
+- Go golang.org/x/net v0.64.0
 - Go golang.org/x/oauth2 v0.36.0
-- Go golang.org/x/sync v0.24.0
-- Go golang.org/x/sys v0.49.0
-- Go golang.org/x/term v0.47.0
-- Go golang.org/x/text v0.43.0
+- Go golang.org/x/sync v0.25.0
+- Go golang.org/x/sys v0.50.0
+- Go golang.org/x/term v0.48.0
+- Go golang.org/x/text v0.44.0
 - Go golang.org/x/time v0.15.0
 
 ```text
