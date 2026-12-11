@@ -799,6 +799,7 @@ jobs:
           # the desktop installers are named Keylatch_* and are handled below.
           find all-artifacts -type f \( \
             -name "keylatch_*.tar.gz" \
+            -o -name "keylatch-testendpoint_*.tar.gz" \
             -o -name "keylatch_*.zip" \
             -o -name "keylatch_*_linux_*.deb" \
             -o -name "keylatch_*_linux_*.rpm" \
