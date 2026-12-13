@@ -14,6 +14,8 @@ var approved = map[string]map[string][]string{
 	"setup":                {"--vault": {"keychain", "1password", "bitwarden"}, "--connect": nil, "--broker": {"auto", "yes", "no"}, "--agents": nil, "--yes": {}},
 	"setup vault":          {},
 	"setup agent":          {},
+	"setup docker":         {"--agent": nil},
+	"setup devcontainer":   {},
 	"setup broker":         {},
 	"connection add":       {"--provider-ref": nil},
 	"doctor":               {"--fix": {}},

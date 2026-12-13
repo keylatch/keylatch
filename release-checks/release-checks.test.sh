@@ -1019,6 +1019,18 @@ expect fail "another test workflow with the tag" etag_check
 etag_fixture
 printf 'run: go build -tags keylatch_e2e_extra ./cmd/keylatch\n' >"$etag/.github/workflows/nightly.yml"
 expect pass "a longer tag name is another tag" etag_check
+etag_fixture
+printf 'run: go build -tags dockersmoke ./cmd/keylatch\n' >"$etag/.github/workflows/onboarding-e2e-docker.yml"
+expect pass "the Docker smoke tag only in its own workflow" etag_check
+printf 'run: go build -tags dockersmoke ./cmd/keylatch\n' >>"$etag/.github/workflows/release.yml"
+expect fail "a release build with the Docker smoke tag" etag_check
+etag_fixture
+printf 'run: go build -tags "x,dockersmoke" ./cmd/keylatch\n' >"$etag/.github/workflows/ci.yml"
+expect fail "the other test workflow with the Docker smoke tag" etag_check
+etag_fixture
+printf 'builds:\n  - tags: [dockersmoke]\n' >"$etag/.goreleaser.yml"
+expect fail "goreleaser with the Docker smoke tag" etag_check
+etag_fixture
 # Real Go binaries, so go version -m has build information to read.
 mod="$work/etagmod"
 mkdir -p "$mod"
@@ -1029,6 +1041,13 @@ mkdir -p "$etag/clean/x_linux_amd64_v1" "$etag/tagged/x_linux_amd64_v1" "$etag/m
 printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("KEYLATCH_E2E_NO_OS_KEYRING") }\n' >"$mod/main.go"
 (cd "$mod" && GOFLAGS= go build -o "$etag/marked/x_linux_amd64_v1/keylatch" .)
 printf 'not a program\n' >"$etag/notgo/x_linux_amd64_v1/keylatch"
+mkdir -p "$etag/smoketagged/x_linux_amd64_v1" "$etag/smokemarked/x_linux_amd64_v1"
+printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("plain") }\n' >"$mod/main.go"
+(cd "$mod" && GOFLAGS= go build -tags dockersmoke -o "$etag/smoketagged/x_linux_amd64_v1/keylatch" .)
+printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("KEYLATCH_SMOKE_IMAGE") }\n' >"$mod/main.go"
+(cd "$mod" && GOFLAGS= go build -o "$etag/smokemarked/x_linux_amd64_v1/keylatch" .)
+expect fail "a binary built with the Docker smoke tag" etag_check --dist "$etag/smoketagged"
+expect fail "a binary with the Docker smoke switch in it" etag_check --dist "$etag/smokemarked"
 expect pass "binaries built without the tag" etag_check --dist "$etag/clean"
 expect fail "a binary built with the tag" etag_check --dist "$etag/tagged"
 expect fail "a binary with the switch name in it" etag_check --dist "$etag/marked"

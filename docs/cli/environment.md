@@ -211,3 +211,14 @@ The runtime mode identifier `KEYLATCH_RUNTIME` is **written to** the child env (
 ```
 
 This is enforced by `runtime.FilterChildEnv` in the gateway driver; the placeholder, adapter and contained runtimes are served by keylatchd, which builds the child's environment from the session it returns.
+
+## Test-only variables
+
+Read only by a `keylatch` built with the `dockersmoke` tag for the Docker end-to-end test. A release build does not contain them and ignores them.
+
+| Variable | Purpose | Security-sensitive | Child-env |
+|----------|---------|--------------------|-----------|
+| `KEYLATCH_SMOKE_PROJECT` | Name for every Docker resource `setup docker` makes, so the test removes only its own | No | Never |
+| `KEYLATCH_SMOKE_IMAGE` | Keylatch image the test runs instead of the release image | No | Never |
+| `KEYLATCH_SMOKE_PROBE_IMAGE` | Image that sends the test request | No | Never |
+| `KEYLATCH_SMOKE_COMPOSE` | One more compose file the test adds to the recipe | No | Never |
