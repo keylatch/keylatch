@@ -13,6 +13,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -225,7 +226,7 @@ func checkNotWritable(exe string) error {
 // file itself. Entries that only apply to what a directory contains are left
 // out, and a file with no access list at all allows everyone.
 func fileACL(path string) ([]aclEntry, error) {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := winsec.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return nil, err
 	}

@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -162,7 +163,7 @@ func openNoReparse(path string, dir bool) (windows.Handle, error) {
 // that its access list allows no one else anything. A deny entry narrows
 // access, so it is allowed; any other kind of entry is refused.
 func adminOnly(h windows.Handle) error {
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := winsec.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}

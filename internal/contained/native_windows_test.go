@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 
 	"github.com/stretchr/testify/assert"
@@ -156,7 +157,7 @@ func TestHelperJobAnswersOnlyToTheSystem(t *testing.T) {
 	job, err := newJob(planJob(Limits{}, 1), sa)
 	require.NoError(t, err)
 	defer func() { _ = windows.CloseHandle(job) }()
-	sd, err := windows.GetSecurityInfo(job, windows.SE_KERNEL_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.LABEL_SECURITY_INFORMATION)
+	sd, err := winsec.GetSecurityInfo(job, windows.SE_KERNEL_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.LABEL_SECURITY_INFORMATION)
 	require.NoError(t, err)
 	// The system stores the generic right as the job's full access mask.
 	assert.Contains(t, sd.String(), "D:P(A;;0x1f003f;;;SY)")
@@ -190,7 +191,7 @@ func TestConcurrentGrantsKeepEveryEntry(t *testing.T) {
 	for range sids {
 		require.NoError(t, <-errs)
 	}
-	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := winsec.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	require.NoError(t, err)
 	list := sd.String()
 	for _, sid := range sids {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -196,7 +197,7 @@ func holdForCompare(f string) (string, error) {
 
 // ownerOf is the owner SID of a held directory.
 func (d *heldDir) ownerOf() (*windows.SID, error) {
-	sd, err := windows.GetSecurityInfo(d.handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	sd, err := winsec.GetSecurityInfo(d.handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +219,7 @@ func grantHeld(d *heldDir, sid *windows.SID, write bool, mode windows.ACCESS_MOD
 func setAccess(h windows.Handle, sid *windows.SID, write bool, mode windows.ACCESS_MODE, inherit uint32) error {
 	aclMu.Lock()
 	defer aclMu.Unlock()
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := winsec.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}

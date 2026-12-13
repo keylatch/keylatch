@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
@@ -19,12 +20,12 @@ func TestSecureDirRefusesAJunctionAndLeavesItsTargetAlone(t *testing.T) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, target).CombinedOutput(); err != nil {
 		t.Skipf("no junctions here: %v %s", err, out)
 	}
-	before, err := windows.GetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	before, err := winsec.GetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	require.NoError(t, err)
 	err = windowsHost{}.SecureDir(junction, AdminDirSDDL(ServiceSID(WindowsServiceName)))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "junction")
-	after, err := windows.GetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	after, err := winsec.GetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	require.NoError(t, err)
 	assert.Equal(t, before.String(), after.String(), "the target's permissions were not rewritten")
 }

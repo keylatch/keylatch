@@ -7,6 +7,7 @@ import (
 	"os"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -19,7 +20,7 @@ const enforcePrivateFileMode = false
 // current user, SYSTEM and Administrators. A file that inherits a permissive
 // DACL from its directory fails the check.
 func checkPrivateFile(path string, _ os.FileInfo) error {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+	sd, err := winsec.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return fmt.Errorf("read the security descriptor: %w", err)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -75,7 +76,7 @@ func programDescriptor(dir bool) (*windows.SID, *windows.ACL, error) {
 	if dir {
 		flags = "OICI"
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:PAI(A;" + flags + ";FA;;;SY)(A;" + flags + ";FA;;;BA)(A;" + flags + ";FRFX;;;BU)")
+	sd, err := winsec.SecurityDescriptorFromString("D:PAI(A;" + flags + ";FA;;;SY)(A;" + flags + ";FA;;;BA)(A;" + flags + ";FRFX;;;BU)")
 	if err != nil {
 		return nil, nil, err
 	}

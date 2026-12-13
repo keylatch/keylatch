@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -109,7 +110,7 @@ func checkTrustedUnder(exe string, roots ...*windows.KNOWNFOLDERID) (string, err
 		return "", fmt.Errorf("%s is not under %s", resolved, strings.Join(tops, " or "))
 	}
 	for p := resolved; ; p = filepath.Dir(p) {
-		sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+		sd, err := winsec.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
 			return "", fmt.Errorf("read the owner and access list of %s: %w", p, err)
 		}

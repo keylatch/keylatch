@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -35,7 +36,7 @@ func answerDir(t *testing.T, sddl, answer string) string {
 
 func setSecurity(t *testing.T, path, sddl string) {
 	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := winsec.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		t.Fatal(err)
 	}

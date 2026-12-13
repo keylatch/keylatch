@@ -9,6 +9,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
@@ -115,7 +116,7 @@ func TestDuplicateFromTakesOnlyPipes(t *testing.T) {
 
 func TestUserPathsResolveAsTheOwner(t *testing.T) {
 	project := t.TempDir()
-	sd, err := windows.GetNamedSecurityInfo(project, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	sd, err := winsec.GetNamedSecurityInfo(project, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	require.NoError(t, err)
 	owner, _, err := sd.Owner()
 	require.NoError(t, err)
