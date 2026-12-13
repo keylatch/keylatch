@@ -1,0 +1,39 @@
+{
+  "paths": {
+    "docker": {
+      "commands": 1,
+      "decisions": 3,
+      "file_edits": 0,
+      "browser_presses": 0,
+      "hidden_pastes": {"1password": 2, "bitwarden": 4}
+    },
+    "vm": {
+      "commands": 1,
+      "decisions": 2,
+      "file_edits": 0,
+      "browser_presses": 0,
+      "hidden_pastes": {}
+    },
+    "github": {
+      "commands": 1,
+      "decisions": 0,
+      "file_edits": 0,
+      "browser_presses": 2,
+      "hidden_pastes": {}
+    },
+    "sbx": {
+      "commands": 1,
+      "decisions": 2,
+      "file_edits": 0,
+      "browser_presses": 0,
+      "hidden_pastes": {}
+    },
+    "devcontainer": {
+      "commands": 1,
+      "decisions": 3,
+      "file_edits": 0,
+      "browser_presses": 0,
+      "hidden_pastes": {}
+    }
+  }
+}

@@ -154,6 +154,7 @@ type installationResolved struct {
 type proxyGitHubResolved struct {
 	Host          string
 	AllowPrivate  bool
+	TokensOnly    bool
 	Installations []installationResolved
 }
 
@@ -184,7 +185,7 @@ func proxyGitHubSettings(cfg config.Config, connection, listen string) (proxyGit
 	if entry.AllowPrivateHost && !enterpriseServerHost(host) {
 		return proxyGitHubResolved{}, NewPolicyDeny("gateway up: proxy.github %s: allow_private_host is for a GitHub Enterprise Server hostname, not %s", listen, host)
 	}
-	out := proxyGitHubResolved{Host: host, AllowPrivate: entry.AllowPrivateHost}
+	out := proxyGitHubResolved{Host: host, AllowPrivate: entry.AllowPrivateHost, TokensOnly: entry.RepositoryTokensOnly}
 	seen := map[string]bool{}
 	for _, inst := range entry.Installations {
 		r, err := resolveInstallation(inst, mintPolicy)
@@ -292,6 +293,11 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 		return nil, err
 	}
 	static, _ := proxyStaticTokenEnabled(settingsFromConfig(p.Config), p.Lookup)
+	// A listener that takes repository-limited tokens only never takes the
+	// static token, whatever the settings say.
+	if res.TokensOnly {
+		static = false
+	}
 	var callerToken string
 	if static {
 		callerToken, err = ensureProxyCallerToken(proxyCallerTokenPath(p.Lookup))
@@ -321,7 +327,7 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 		GitHub:             set,
 		Token:              callerToken,
 		DisableStaticToken: !static,
-		SessionAuth:        proxySessionAuth(p.SigningKey, p.TokenStorePath),
+		SessionAuth:        proxySessionAuth(p.SigningKey, p.TokenStorePath, tokensOnlyRepos(res)),
 		AuditEmitter:       p.Audit,
 		PrivateHosts:       privateHosts(res),
 		AllowNonLoopback:   len(p.AllowSources) > 0,
@@ -364,11 +370,29 @@ func proxyStaticTokenEnabled(s gatewaySettings, lookup llmcontext.Lookup) (enabl
 	return err == nil, true
 }
 
+// tokensOnlyRepos is the repositories a listener serves when it takes only
+// repository-limited tokens, and nil when it takes the usual credentials.
+func tokensOnlyRepos(res proxyGitHubResolved) []string {
+	if !res.TokensOnly {
+		return nil
+	}
+	var repos []string
+	for _, in := range res.Installations {
+		repos = append(repos, in.Repos...)
+	}
+	return repos
+}
+
 // proxySessionAuth accepts a gateway session token with the github.proxy
 // capability. Verify checks signature, expiry, revocation, the record's MAC,
 // a nonce binding against the request and consumes a use of a use-limited
 // token. The installation is still picked by the proxy user name.
-func proxySessionAuth(signingKey []byte, storePath string) func(*http.Request, string) bool {
+//
+// With only set, the listener takes nothing but a token whose signed
+// repository limit covers every repository in only: a token made for one VM
+// works on no listener that serves another repository. A release that does not
+// know the limit refuses such a token, because its one capability is unknown.
+func proxySessionAuth(signingKey []byte, storePath string, only []string) func(*http.Request, string) bool {
 	if len(signingKey) != 32 || storePath == "" {
 		return nil
 	}
@@ -378,7 +402,13 @@ func proxySessionAuth(signingKey []byte, storePath string) func(*http.Request, s
 			return false
 		}
 		t, err := token.Verify(presented, r, signingKey, storePath)
-		return err == nil && token.HasCapability(t, gateway.ProxyGitHubCapability)
+		if err != nil {
+			return false
+		}
+		if only != nil {
+			return token.HasCapability(t, token.ProxyRepositoryCapability) && coversRepositories(t.Repositories, only)
+		}
+		return token.HasCapability(t, gateway.ProxyGitHubCapability)
 	}
 }
 
@@ -599,4 +629,17 @@ func newProxyTokenCmd() *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// coversRepositories reports whether every repository in need is in limit.
+func coversRepositories(limit, need []string) bool {
+	if len(limit) == 0 || len(need) == 0 {
+		return false
+	}
+	for _, r := range need {
+		if !slices.ContainsFunc(limit, func(l string) bool { return strings.EqualFold(l, r) }) {
+			return false
+		}
+	}
+	return true
 }

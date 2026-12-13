@@ -293,6 +293,11 @@
       "next": "keylatch setup agent <name>"
     },
     {
+      "code": "attach_gateway",
+      "message": "Keylatch is not running in Docker yet. Set it up first.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "broker_adopt_failed",
       "message": "Your secrets could not be moved into the broker store.",
       "next": "keylatch broker adopt"
@@ -316,6 +321,16 @@
       "code": "broker_unavailable",
       "message": "The system broker is not available on this machine. Keylatch runs in in-user mode instead.",
       "next": "keylatch doctor"
+    },
+    {
+      "code": "cancelled",
+      "message": "Setup was stopped before it finished.",
+      "next": "keylatch setup"
+    },
+    {
+      "code": "cannot_check",
+      "message": "Keylatch could not check what is already set up, so it changed nothing. Run docker info: if it shows an error, fix that first. Then run keylatch setup docker again.",
+      "next": "keylatch setup docker"
     },
     {
       "code": "check_failed",
@@ -348,9 +363,159 @@
       "next": "keylatch connection add"
     },
     {
+      "code": "container_connect",
+      "message": "Keylatch could not connect the container to its network.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_controls_docker",
+      "message": "This container controls Docker, so Keylatch cannot protect your keys from it.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_declined",
+      "message": "You chose not to connect this container. Run this again and type yes to connect it.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_deliver",
+      "message": "Keylatch could not put the pass in the container. Its user needs a home folder it can write to.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_folder",
+      "message": "This dev container belongs to another folder than this one.",
+      "next": "keylatch setup devcontainer"
+    },
+    {
+      "code": "container_host_folder",
+      "message": "A folder of your computer is mounted where Keylatch would put the pass. Use a Docker volume there, or stop mounting that folder, then run this again.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_link",
+      "message": "A file Keylatch must write in the container is a link that leads elsewhere. Replace the link with a plain file or folder inside the user's home (the shell profile, or ~/.config/keylatch), then run this again.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_no_curl",
+      "message": "The container has no curl, so Keylatch could not send the test request from inside. Install curl in it, then run this again.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_none",
+      "message": "That container is not running. Start it, then run this again.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_user",
+      "message": "Keylatch could not tell which user works in the container.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "container_weak",
+      "message": "Docker's safety checks are turned off for this container. Run this again and type yes, or start the container without the option that turns them off.",
+      "next": "keylatch setup docker --agent <container>"
+    },
+    {
+      "code": "devcontainer_none",
+      "message": "No running dev container was found for this folder. Start it from your editor, then run this in the project folder.",
+      "next": "keylatch setup devcontainer"
+    },
+    {
+      "code": "devcontainer_several",
+      "message": "More than one dev container is running for this folder. Choose one.",
+      "next": "keylatch setup devcontainer"
+    },
+    {
+      "code": "docker_binary",
+      "message": "Keylatch will not run the docker program it found, because it is a relative path or sits in a folder anyone can write to.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_busy",
+      "message": "Another Docker setup is already running. Wait for it to end.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_folder",
+      "message": "Keylatch's Docker folder is not a plain folder. Remove it, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_image",
+      "message": "Keylatch could not be downloaded. Check your internet connection.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_key_rejected",
+      "message": "The service did not accept the key, or could not be reached. Run this again and check the key.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_missing",
+      "message": "Docker is not installed. Install Docker, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_network",
+      "message": "Docker has no free address range left for Keylatch. Remove a Docker network you no longer use.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_no_token",
+      "message": "No pass for your agents was created. It is made only when you type yes.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_old",
+      "message": "Docker is too old. Update to Docker Engine 25 and Compose 2.20.2 or newer, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_override",
+      "message": "A compose override file is in Keylatch's Docker folder, and Keylatch does not run with one. Remove it, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_program",
+      "message": "Keylatch found docker.exe outside Program Files. Confirm that it is yours, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_remote",
+      "message": "Docker here is on another computer. Keylatch only sets up Docker on this computer.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_socket",
+      "message": "Docker is reached through a socket Keylatch does not know. Check that it is yours and confirm it, or run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_socket_owner",
+      "message": "The Docker socket belongs to another user, so Keylatch will not use it.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_start",
+      "message": "Keylatch did not start in Docker. Run this again; if it keeps failing, read the log of its container in Docker.",
+      "next": "keylatch setup docker"
+    },
+    {
+      "code": "docker_stopped",
+      "message": "Docker is not running, or you may not use it. Start Docker, then run this again.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "docker_token_missing",
       "message": "No gateway token was issued for the agents in other containers.",
       "next": "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>"
+    },
+    {
+      "code": "docker_try_failed",
+      "message": "The test request did not work.",
+      "next": "keylatch setup docker"
     },
     {
       "code": "docker_unhealthy",
@@ -358,9 +523,64 @@
       "next": "docker compose logs keylatch"
     },
     {
+      "code": "docker_vault_login",
+      "message": "Your vault did not accept the login. Run this again and check what you paste.",
+      "next": "keylatch setup docker"
+    },
+    {
       "code": "gateway_not_running",
       "message": "The gateway is not running.",
       "next": "keylatch gateway up"
+    },
+    {
+      "code": "github_cannot_check",
+      "message": "The connection was saved, but GitHub could not be asked to check it.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "github_exists",
+      "message": "A GitHub connection already exists, so it was left as it is.",
+      "next": "keylatch setup github --replace"
+    },
+    {
+      "code": "github_failed",
+      "message": "GitHub did not complete the connection, so nothing was saved.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_no_access",
+      "message": "GitHub gave access to no repository. Install the App on the repositories you need at github.com/settings/installations, or connect again.",
+      "next": "keylatch setup github --replace"
+    },
+    {
+      "code": "github_no_repos",
+      "message": "The GitHub App has no repository to use. Choose at least one when you install it.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_not_approved",
+      "message": "The new GitHub App was not saved because it was not approved.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_not_connected",
+      "message": "GitHub is not connected.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_not_installed",
+      "message": "The GitHub App was created but not installed on a repository in time, so nothing was saved.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_partial",
+      "message": "Some repositories do not work.",
+      "next": "keylatch setup github"
+    },
+    {
+      "code": "github_timeout",
+      "message": "GitHub did not answer within ten minutes, so nothing was saved.",
+      "next": "keylatch setup github"
     },
     {
       "code": "input_required",
@@ -393,9 +613,69 @@
       "next": "keylatch doctor"
     },
     {
+      "code": "sbx_callers",
+      "message": "The gateway's mint_policy does not accept a pass approved at a terminal alone: add \"human\" to its callers, then run this again.",
+      "next": "keylatch gateway status"
+    },
+    {
+      "code": "sbx_choice_invalid",
+      "message": "No repository was chosen.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_missing",
+      "message": "Docker Sandboxes (the sbx command) was not found on this computer. Install it, then run this again.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_no_curl",
+      "message": "The sandbox has no curl command, so the pass could not be tested. Install curl in the sandbox, then run this again.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_not_approved",
+      "message": "The GitHub pass was not given because it was not approved.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_not_reached",
+      "message": "The sandbox could not reach the repository with the pass.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_pass_missing",
+      "message": "The sandbox has no working GitHub pass.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_policy",
+      "message": "The gateway's GitHub policy does not let this repository get a pass.",
+      "next": "keylatch gateway status"
+    },
+    {
+      "code": "sbx_register_failed",
+      "message": "The GitHub pass could not be put in place, so it was removed.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_sandbox_not_found",
+      "message": "There is no sandbox with that name.",
+      "next": "keylatch setup sbx <sandbox>"
+    },
+    {
+      "code": "sbx_unsupported",
+      "message": "Connecting a sandbox works on Linux and macOS; this computer is not supported yet.",
+      "next": "keylatch setup"
+    },
+    {
       "code": "setup_flag",
       "message": "A setup option is not valid here.",
       "next": "keylatch setup"
+    },
+    {
+      "code": "terminal_required",
+      "message": "This command asks you questions, so run it yourself in a terminal.",
+      "next": "keylatch setup docker"
     },
     {
       "code": "try_busy",
@@ -451,6 +731,116 @@
       "code": "vault_unknown",
       "message": "That vault is not one of keychain, 1password or bitwarden.",
       "next": "keylatch setup vault"
+    },
+    {
+      "code": "vm_certificate",
+      "message": "{name} does not trust the Keylatch certificate.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_choice",
+      "message": "That is not one of the numbers shown.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_destination",
+      "message": "The destination must look like user@host, for example me@devbox.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_host_checks",
+      "message": "Your SSH settings for {name} turn host key checking off. Turn it on to continue.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_host_key",
+      "message": "The host keys {name} reports are not the key your SSH accepted, so nothing was set up.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_install_failed",
+      "message": "The settings could not be put on {name}.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_jump_host",
+      "message": "{name} is reached through a jump host or a proxy command, which this command does not support.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_key_refused",
+      "message": "{name} did not accept the Keylatch key, or its host key could not be read.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_listener_down",
+      "message": "Keylatch is not serving {name} yet. Restart the gateway so it picks up the change.",
+      "next": "keylatch gateway up"
+    },
+    {
+      "code": "vm_locked",
+      "message": "Keylatch is locked on this computer.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "vm_name_taken",
+      "message": "A VM called {name} is already set up for a different user or address. Give this one another name, for example with a Host entry in your SSH settings.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_no_git",
+      "message": "Git is not installed on {name}. Install it there, then run this again.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_no_port",
+      "message": "{name} has no free port for the connection.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_no_reach",
+      "message": "{name} cannot reach Keylatch on this computer.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_not_approved",
+      "message": "{name} was not given access, so nothing was changed.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_not_set_up",
+      "message": "{name} is not set up.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_repository",
+      "message": "{name} cannot use {repository}.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_service_failed",
+      "message": "The background connection to {name} could not be started.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_token_rejected",
+      "message": "{name} was turned away: its token has expired or was revoked.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_too_many",
+      "message": "One VM can use at most 16 repositories. Choose fewer.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_tunnel_down",
+      "message": "The connection to {name} is down.",
+      "next": "keylatch setup vm <destination>"
+    },
+    {
+      "code": "vm_unreachable",
+      "message": "{name} could not be reached over SSH. Check that it is on and that you can sign in to it.",
+      "next": "keylatch setup vm <destination>"
     }
   ],
   "extras": [

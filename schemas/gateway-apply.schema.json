@@ -101,6 +101,10 @@
           "description": "GitHub Enterprise Server only: lets this exact host resolve to a private (RFC 1918 or unique-local) address. Loopback, link-local and cloud metadata addresses stay refused. Refused for github.com and ghe.com hosts.",
           "type": "boolean"
         },
+        "repository_tokens_only": {
+          "description": "Accept only a gateway token limited to repositories that include every repository of this listener; the static proxy token and unlimited tokens are refused.",
+          "type": "boolean"
+        },
         "installations": {
           "description": "The accounts this listener serves; the caller picks one with the Proxy-Authorization user name.",
           "type": "array",

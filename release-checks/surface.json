@@ -594,6 +594,12 @@
       ]
     },
     {
+      "path": "keylatch doctor vm",
+      "hidden": false,
+      "test": "internal/cli:TestDoctorAgentsReportsEachHarness",
+      "flags": []
+    },
+    {
       "path": "keylatch gateway",
       "hidden": false,
       "test": "internal/cli:TestGatewayStatusJSON",
@@ -1182,6 +1188,12 @@
       ]
     },
     {
+      "path": "keylatch sbx-credential",
+      "hidden": true,
+      "test": "",
+      "flags": []
+    },
+    {
       "path": "keylatch setup",
       "hidden": false,
       "test": "internal/cli:TestSetupAgents_NonInteractive",
@@ -1366,6 +1378,44 @@
       ]
     },
     {
+      "path": "keylatch setup devcontainer",
+      "hidden": false,
+      "test": "internal/cli:TestSetupDevContainerFinishesAfterARequestFromInsideAndChangesNoProjectFile",
+      "flags": []
+    },
+    {
+      "path": "keylatch setup docker",
+      "hidden": false,
+      "test": "internal/cli:TestSetupDockerFinishesAfterARealRequestAndAsksNothingTheSecondTime",
+      "flags": [
+        {
+          "name": "--agent",
+          "test": "internal/cli:TestSetupDockerAgentConnectsTheNamedContainer"
+        }
+      ]
+    },
+    {
+      "path": "keylatch setup github",
+      "hidden": false,
+      "test": "internal/cli:TestSetupAgents_NonInteractive",
+      "flags": [
+        {
+          "name": "--org",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--replace",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        }
+      ]
+    },
+    {
+      "path": "keylatch setup sbx",
+      "hidden": false,
+      "test": "internal/cli:TestSetupSBXGivesOneRepositoryAndProvesIt",
+      "flags": []
+    },
+    {
       "path": "keylatch setup vault",
       "hidden": false,
       "test": "internal/cli:TestSetupVault_NonInteractive",
@@ -1421,6 +1471,17 @@
         {
           "name": "--ttl",
           "test": "internal/cli:TestSetupVault_NonInteractive"
+        }
+      ]
+    },
+    {
+      "path": "keylatch setup vm",
+      "hidden": false,
+      "test": "internal/cli:TestSetupAgents_NonInteractive",
+      "flags": [
+        {
+          "name": "--choose",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
         }
       ]
     },

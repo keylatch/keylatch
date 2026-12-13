@@ -27,7 +27,7 @@ Hook version is tracked via the comment `# keylatch-hook-version: N` at the top 
 | `mise set` with only flags | Bash | Prints the resolved environment |
 | `env` / `printenv` printing the environment | Bash | Bare `env`, `env -0`, `env -C /abs` with no command, `printenv`, and any of them behind `sh -c`/`eval`/wrappers blocked |
 
-Protected paths are `~/.keylatch`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.local/share/atuin`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`, `~/.config/gh/hosts.yml`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/.azure` and `~/.terraform.d/credentials.tfrc.json`.
+Protected paths are `~/.keylatch`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.local/share/atuin`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`, `~/.config/gh/hosts.yml`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/.azure`, `~/.terraform.d/credentials.tfrc.json` and `~/.config/keylatch`.
 
 Before matching, the command text is normalised: quotes and backslashes are removed, repeated slashes, `/./` and `seg/..` are folded. Tool paths are resolved without GNU `realpath -m` (symlinks and `..` through `cd -P`), and on macOS and Windows the comparison is case-insensitive. Without `jq` the payload is parsed with `sed`, `grep` and `awk`, and the raw JSON is scanned for protected paths, so that mode may over-block but does not miss a protected path. Any unexpected failure inside the guard (an unset `HOME`, a missing tool) is a deny.
 

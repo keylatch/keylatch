@@ -23,6 +23,22 @@ const (
 	PathDesktop Path = "desktop"
 )
 
+// PathGitHub names the plan of connecting GitHub. It is not an install path
+// and is not in Paths.
+const PathGitHub Path = "github"
+
+// PathVM names the plan of giving a Linux VM access to GitHub. It is not an
+// install path and is not in Paths.
+const PathVM Path = "vm"
+
+// PathSBX names the plan of giving a Docker Sandbox a GitHub pass. It is not
+// an install path and is not in Paths.
+const PathSBX Path = "sbx"
+
+// PathDevContainer is a container that already runs, joined to the Docker
+// gateway. It has no steps of its own, so it is not one of Paths.
+const PathDevContainer Path = "devcontainer"
+
 // Paths returns the install paths.
 func Paths() []Path { return []Path{PathCLI, PathDocker, PathDesktop} }
 

@@ -1,0 +1,17 @@
+# Managed by keylatch. Do not edit.
+# Settings below apply to github.com and the listed owners only.
+# The proxy password is not stored here: git asks the credential helper for it.
+[http "https://github.com/acme/"]
+	proxy = http://acme@127.0.0.1:7879
+	sslCAInfo = /home/dev/.config/keylatch/proxy-ca.pem
+[url "https://github.com/acme/"]
+	insteadOf = git@github.com:acme/
+	insteadOf = ssh://git@github.com/acme/
+[http "https://github.com/Globex-Co/"]
+	proxy = http://Globex-Co@127.0.0.1:7879
+	sslCAInfo = /home/dev/.config/keylatch/proxy-ca.pem
+[url "https://github.com/Globex-Co/"]
+	insteadOf = git@github.com:Globex-Co/
+	insteadOf = ssh://git@github.com/Globex-Co/
+[credential "http://127.0.0.1:7879"]
+	helper = /home/dev/.config/keylatch/git-credential

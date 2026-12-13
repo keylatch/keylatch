@@ -200,6 +200,8 @@ func (a *analyzer) rules(name string, args []string, stdin string) string {
 		}
 	case "keylatch":
 		switch {
+		case has("sbx-credential"):
+			return "keylatch sbx-credential prints a GitHub token"
 		case first == "get" && !hasFlag(args, "--masked"):
 			return "keylatch get prints a raw secret; use --masked or keylatch run"
 		case first == "config" && has("backup"):

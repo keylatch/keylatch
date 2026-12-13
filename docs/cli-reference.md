@@ -996,6 +996,28 @@ keylatch doctor --fix
 keylatch doctor --paths
 ```
 
+#### `keylatch doctor vm`
+
+Check that a VM set up with setup vm still works.
+
+```
+keylatch doctor vm <name>
+```
+
+```text
+Run the checks of setup vm for one VM and stop at the first that fails, with one
+thing to run next: Keylatch is running here, GitHub is connected, this computer
+reaches the VM, the connection is up, the VM reaches Keylatch, its token and
+certificate are accepted, and git ls-remote works for each repository. Nothing
+is changed and nothing is asked.
+```
+
+Examples:
+
+```
+keylatch doctor vm devbox
+```
+
 ### `keylatch gateway`
 
 Run the local gateway and manage its tokens.
@@ -1791,7 +1813,12 @@ keylatch setup --vault keychain --connect openrouter --from-env --agents claude-
 keylatch setup vault bitwarden
 keylatch setup agent claude-code
 keylatch setup broker
+keylatch setup github
+keylatch setup vm me@devbox
 keylatch setup ci --provider github-actions
+keylatch setup docker
+keylatch setup docker --agent my-agent
+keylatch setup devcontainer
 ```
 
 #### `keylatch setup agent`
@@ -1922,6 +1949,142 @@ keylatch setup ci --write
 keylatch setup ci --provider github-actions --audience keylatch
 ```
 
+#### `keylatch setup devcontainer`
+
+Let the dev container of this folder use Keylatch.
+
+```
+keylatch setup devcontainer
+```
+
+```text
+Connect the running dev container of the folder you are in to the Keylatch
+gateway in Docker (set up with 'keylatch setup docker'). It joins the
+container to Keylatch's network, puts a pass in a file only the container's
+user can read, adds one marked block to that user's shell profile, and sends
+a test request from inside the container. It changes nothing in your project,
+so teammates without Keylatch are not affected.
+
+Start the dev container as usual first. After you rebuild it, run this again.
+Each container gets a pass of its own. The pass keeps working while it is used, for up to 30 days. It ends after an hour unused; running the command again renews it.
+Once it has ended, requests from the container are refused until you run this
+command again. A container that can control Docker is refused.
+```
+
+Examples:
+
+```
+keylatch setup devcontainer
+```
+
+#### `keylatch setup docker`
+
+Run Keylatch in Docker and check that it works.
+
+```
+keylatch setup docker [flags]
+```
+
+```text
+Run the gateway in Docker. It asks where you keep your keys, takes your vault
+login and your OpenRouter key at hidden prompts, starts the gateway, and sends
+one real request through it. The vault login goes into a Docker volume that
+only the gateway container can read; nothing secret goes in a command line or
+a file on this computer. Run it again at any time: it skips what is done.
+
+With --agent, connect a container that is already running instead: it joins
+Keylatch's network, gets a pass of its own in a file only its user can read and
+one marked block in that user's shell profile, and sends a test request from
+inside. A container that can control Docker is refused. The pass keeps working while it is used, for up to 30 days. It ends after an hour unused; running the command again renews it.
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--agent` |  | connect this running container to Keylatch |
+
+Examples:
+
+```
+keylatch setup docker
+keylatch setup docker --agent my-agent
+```
+
+#### `keylatch setup github`
+
+Connect a GitHub App for your repositories.
+
+```
+keylatch setup github [flags]
+```
+
+```text
+Connect GitHub once. Your browser opens on GitHub, where you press "Create GitHub
+App" and then choose the repositories your agents may use. Keylatch keeps the
+App's private key in your vault; it is never written to a file, printed or put
+in a command.
+
+The App is yours and asks for the least it needs: read and write on contents
+and pull requests, read on metadata, nothing else, and no webhook. Each
+repository is tried with a short-lived token that is revoked at once.
+
+An App that belongs to your own account can be installed on your own account
+only. For repositories of an organization, run this as an organization owner
+with --org so the organization owns the App.
+
+Run it yourself in a terminal on a computer with a web browser. If GitHub is
+already connected, nothing is replaced unless you pass --replace.
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--org` |  | create the App under this GitHub organization (you must be an owner) |
+| `--replace` |  | connect a new App in place of the stored connection (asks for your approval) |
+
+Examples:
+
+```
+keylatch setup github
+keylatch setup github --org acme
+```
+
+#### `keylatch setup sbx`
+
+Give a Docker Sandbox a GitHub pass for one repository.
+
+```
+keylatch setup sbx <sandbox>
+```
+
+```text
+Give a Docker Sandbox (sbx) access to one GitHub repository without the agent in
+the sandbox ever seeing a token. You choose the repository and approve once.
+Keylatch then registers a helper with Docker Sandboxes. Every time the sandbox
+needs GitHub, Docker Sandboxes runs the helper on this computer, the helper
+asks the Keylatch gateway for a one-hour token for that repository only, and
+Docker Sandboxes puts it into the sandbox's GitHub requests itself.
+
+What this does not give you: Keylatch cannot check or record each request the
+sandbox makes with the token, because Docker Sandboxes sends them. A program
+that runs as you on this computer may be able to run the helper and get a
+token for the same repository. The helper refuses an AI agent session, but
+that is not a boundary against a program that hides what it is.
+
+The sandbox keeps a pass for an hour without use. If it was unused longer, the
+helper prints nothing and says to run this command again. GitHub must be
+connected first; this command starts that when it is not. The gateway must be
+running with its GitHub mint connection set, and its mint_policy must accept
+the pass: either you approve with polkit, Touch ID or Windows Hello, or the
+policy lists "human" in its callers. This is checked before you are asked.
+With the pass the sandbox can read and change code and pull requests in that
+repository. Run it yourself in a terminal.
+```
+
+Examples:
+
+```
+keylatch setup sbx my-sandbox
+```
+
 #### `keylatch setup vault`
 
 Choose, sign in to or switch the credential vault.
@@ -1976,6 +2139,53 @@ keylatch setup vault
 keylatch setup vault bitwarden
 keylatch setup vault vault --ref vault-prod
 keylatch setup vault --to broker --map map.yaml --dry-run
+```
+
+#### `keylatch setup vm`
+
+Let a Linux VM use your GitHub repositories without holding a GitHub token.
+
+```
+keylatch setup vm <destination> [flags]
+```
+
+```text
+Let git and gh on a Linux VM reach GitHub through this computer. The VM never holds
+a GitHub token: it holds a Keylatch token that works only through a connection
+from this computer, and that stops working after an hour without use.
+
+The destination is user@host, or a name from your ssh configuration. The VM needs
+only sh, git and an OpenSSH server (8.0 or newer); no root and no firewall change.
+You sign in with your own ssh setup; your ssh agent is not forwarded. Setup first only
+looks, then asks for your consent, which lists what will be added. Only then does
+Keylatch make a key of its own for this VM, which the VM allows to open one port on
+its loopback and to run one script that reports, and nothing else. A background
+service on this computer (a systemd user unit, or a LaunchAgent on macOS) keeps
+that connection up; keep this computer on while the VM works.
+
+The VM gets its own listener on this computer, limited to the repositories you
+choose, so it cannot use another VM's repositories. The connection stays on
+loopback on both sides. The token is limited to the VM's repositories. A user of the VM can still
+connect to the VM's side of it, or listen on that port first and read the token
+from the request, so keep other people off the VM.
+
+Setup ends only after git ls-remote worked on the VM for each chosen repository.
+Run it again to renew a token that expired, or with --choose to pick other
+repositories. Remove a VM by hand: stop and delete the keylatch-vm-<host>
+service, delete the guest's ~/.config/keylatch and the include.path line in its
+~/.gitconfig, remove the keylatch-vm-<host> key from its ~/.ssh/authorized_keys,
+and revoke the token with keylatch gateway token revoke vm-<host>.
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--choose` |  | choose the repositories again |
+
+Examples:
+
+```
+keylatch setup vm me@devbox
+keylatch setup vm me@devbox --choose
 ```
 
 ### `keylatch ui`

@@ -4,7 +4,9 @@ package substitution
 
 import (
 	"errors"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 )
 
@@ -34,12 +36,16 @@ var apiKeyParams = []string{
 // CheckRequest inspects an incoming gateway request and returns
 // ErrSubstitutionBlocked if any substitution attack pattern is detected.
 //
+// ownAddr is the gateway's own listen address as an IP literal and port. A
+// Host header equal to it is accepted, because a container reaches the gateway
+// by that address. A name, another IP or another port is not.
+//
 // Returns (kind string, error) where kind is one of:
 //   - "auth_header" — Authorization header present (and not allowed)
 //   - "api_key_param" — API-key-shaped query parameter present
 //   - "token_endpoint" — Path matches a known provider token endpoint
 //   - "host_override" — X-Forwarded-Host or Host override outside upstreamHost
-func CheckRequest(r *http.Request, upstreamHost string, allowedParams map[string]bool, allowAgentAuth bool) (string, error) {
+func CheckRequest(r *http.Request, upstreamHost string, allowedParams map[string]bool, allowAgentAuth bool, ownAddr string) (string, error) {
 	if r == nil {
 		return "", nil
 	}
@@ -82,7 +88,7 @@ func CheckRequest(r *http.Request, upstreamHost string, allowedParams map[string
 		if r.Host != "" && !hostMatches(r.Host, upstreamHost) {
 			// Only block if the Host header explicitly differs from the gateway address.
 			// We allow it when it matches the upstream host.
-			if !isGatewayHost(r.Host) {
+			if !isGatewayHost(r.Host) && !isOwnAddr(r.Host, ownAddr) {
 				return "host_override", ErrSubstitutionBlocked
 			}
 		}
@@ -122,4 +128,27 @@ func stripPort(host string) string {
 func isGatewayHost(host string) bool {
 	h := stripPort(host)
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+// isOwnAddr reports whether host is exactly the gateway's own IP literal and
+// port. A wildcard, a name, a zone or a missing port never matches.
+func isOwnAddr(host, ownAddr string) bool {
+	hostIP, hostPort, ok := ipPort(host)
+	if !ok {
+		return false
+	}
+	ownIP, ownPort, ok := ipPort(ownAddr)
+	return ok && hostIP == ownIP && hostPort == ownPort
+}
+
+func ipPort(addr string) (netip.Addr, string, bool) {
+	h, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return netip.Addr{}, "", false
+	}
+	ip, err := netip.ParseAddr(h)
+	if err != nil || ip.Zone() != "" || ip.IsUnspecified() {
+		return netip.Addr{}, "", false
+	}
+	return ip.Unmap(), port, true
 }

@@ -66,10 +66,11 @@ type applyMintPolicy struct {
 }
 
 type applyProxy struct {
-	Listen           string              `json:"listen"`
-	Host             string              `json:"host,omitempty"`
-	AllowPrivateHost bool                `json:"allow_private_host,omitempty"`
-	Installations    []applyInstallation `json:"installations"`
+	Listen               string              `json:"listen"`
+	Host                 string              `json:"host,omitempty"`
+	AllowPrivateHost     bool                `json:"allow_private_host,omitempty"`
+	RepositoryTokensOnly bool                `json:"repository_tokens_only,omitempty"`
+	Installations        []applyInstallation `json:"installations"`
 }
 
 type applyInstallation struct {
@@ -170,7 +171,7 @@ func applyToConfig(cfg config.Config, f gatewayApplyFile) (config.Config, error)
 			if err := validateGatewayListen(p.Listen); err != nil {
 				return cfg, fmt.Errorf("connections.%s.proxies: %w", name, err)
 			}
-			e := config.GitHubProxyPolicy{Listen: p.Listen, Host: p.Host, AllowPrivateHost: p.AllowPrivateHost}
+			e := config.GitHubProxyPolicy{Listen: p.Listen, Host: p.Host, AllowPrivateHost: p.AllowPrivateHost, RepositoryTokensOnly: p.RepositoryTokensOnly}
 			for _, in := range p.Installations {
 				e.Installations = append(e.Installations, config.GitHubInstallationPolicy{
 					Owner: in.Owner, Repositories: slices.Clone(in.Repositories),
@@ -297,7 +298,7 @@ func exportApplyFile(cfg config.Config) gatewayApplyFile {
 		}
 		if hasProxy {
 			for _, e := range cp.Proxy.GitHub {
-				ap := applyProxy{Listen: e.Listen, Host: e.Host, AllowPrivateHost: e.AllowPrivateHost, Installations: []applyInstallation{}}
+				ap := applyProxy{Listen: e.Listen, Host: e.Host, AllowPrivateHost: e.AllowPrivateHost, RepositoryTokensOnly: e.RepositoryTokensOnly, Installations: []applyInstallation{}}
 				for _, in := range e.Installations {
 					ap.Installations = append(ap.Installations, applyInstallation{Owner: in.Owner, Repositories: in.Repositories, Permissions: in.Permissions, AllowAdminPermissions: in.AllowAdminPermissions})
 				}
@@ -372,6 +373,9 @@ func managedLines(cfg config.Config) []string {
 			add(pk+".host", host)
 			if px.AllowPrivateHost {
 				add(pk+".allow_private_host", true)
+			}
+			if px.RepositoryTokensOnly {
+				add(pk+".repository_tokens_only", true)
 			}
 			for _, in := range px.Installations {
 				ik := pk + ".installations[" + strings.ToLower(in.Owner) + "]"
@@ -594,7 +598,7 @@ func settingClass(key string) int {
 		return 0
 	case key == "allow_source":
 		return 1
-	case strings.HasSuffix(key, ".allow_private_host"):
+	case strings.HasSuffix(key, ".allow_private_host"), strings.HasSuffix(key, ".repository_tokens_only"):
 		return 2
 	case strings.Contains(key, ".permissions.") || strings.Contains(key, ".permission_ceiling."):
 		return 3

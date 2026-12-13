@@ -11,6 +11,31 @@ An agent in a VM needs `git clone`, `git push` and `gh pr create`, but the VM sh
 
 The placeholder listener is a listener of the gateway process: the network form of the `placeholder` mode for a machine that reaches a remote gateway. It is not a separate command and not the local placeholder session that `keylatchd` serves (see [Modes](../runtime-modes.md) and [Placeholder mode](../modes/placeholder.md#the-placeholder-listener)).
 
+## The one command
+
+On a Linux or macOS computer that runs Keylatch, with the VM reachable over SSH:
+
+```bash
+keylatch setup github          # once, connects your GitHub App
+keylatch setup vm me@devbox
+keylatch doctor vm devbox      # later: finds what stopped working
+```
+
+`setup vm` first only looks: it signs in with your own SSH setup (your agent is not forwarded), finds out what the VM has and checks that the host key the VM reports is the one your SSH accepted. Then it asks which repositories the VM may use and for your consent, which lists what will be added. Only after you agree does it add anything: a key of its own for this VM, the background connection and the settings on the VM. It ends only after `git ls-remote` worked on the VM for each repository. If a first run fails or you decline, it takes back what it added here and on the VM, and says what it could not reach. The VM needs `sh`, `git` and OpenSSH 8.0 or newer; nothing is installed as root and no firewall changes.
+
+- The key may open one port on the VM's loopback and run one script that only reports. It cannot open a shell, and a forward from the VM into this computer's network is refused. The private key is a file with no passphrase in `~/.config/keylatch/vm/NAME/`, mode 0600. Whoever steals that file, and can reach the VM's SSH port, gets exactly that: the one forward, which carries only requests to this VM's listener, and the report script. It cannot read the token (the token is sent in a request, not stored with the key), but it can keep the connection open in place of the real one.
+- A user service on this computer (a systemd user unit, or a LaunchAgent on macOS) keeps `ssh -N -R` running. The gateway stays on loopback. Each VM has a listener of its own, limited to its repositories, which takes only a token with the capability `github.proxy.repository` limited, in its signed claims, to repositories that include all of the listener's. That capability is for VMs alone: the token cannot mint raw GitHub tokens at `/mint/github`, and a Docker Sandbox's token (`github.mint.repository`) is not accepted here. The static proxy token and tokens without that limit are refused there, and a VM's token works on no other listener. A VM can use at most 16 repositories.
+- Names are unique: the VM's name, key, service and token are named after the host you typed. Setting up another user, or another host, under a name that is already used is refused; give it another name with a `Host` entry in your SSH settings.
+- The token lasts an hour unused and 30 days in all. If the VM is unused for more than an hour, run `keylatch setup vm me@devbox` again; it asks nothing and replaces the token.
+- **What this does not protect against.** Any user of the VM can connect to the VM's side of the connection, and a user of the VM can listen on that loopback port before the connection starts. Then git on the VM talks to that user's program, which can answer the proxy login and read the VM's token from the request. That token is limited to the VM's repositories and expires after an hour unused, but until then it works for them through the real connection if it is up, or through any other connection that reaches the listener. TLS between git and the proxy would not help, since the proxy login comes first. Keep other people off the VM. Anyone who can read the token file on the VM has the same access. The same goes for the host: while the connection is down, another local user of this computer could take the listener's port and read what the VM sends, including the token. The listener is on loopback, so only users of this computer can; keep other people off it too.
+- Keep this computer on while the VM works. To have the service start at boot on Linux, enable lingering for your user (`loginctl enable-linger "$USER"`).
+- A destination that goes through a jump host or a proxy command is not supported; use the manual steps below.
+- When Keylatch is locked on this computer (the vault key is sealed), `setup vm` stops with that sentence and does nothing.
+
+To remove a VM by hand: `systemctl --user disable --now keylatch-vm-devbox.service` and delete the unit file (macOS: `launchctl unload` and delete `io.keylatch.vm.devbox.plist`); on the VM delete `~/.config/keylatch`, remove the line ending in `keylatch-vm-devbox` from `~/.ssh/authorized_keys`, the `include.path` entry for `~/.config/keylatch/git.conf` (`git config --global --unset include.path "$HOME/.config/keylatch/git.conf"`) and `~/.local/bin/gh` if it starts with "Managed by keylatch"; here run `keylatch gateway token revoke vm-devbox --all`, delete `~/.config/keylatch/vm/devbox`, and remove the VM from `guests.json` and its listener from the gateway settings (`keylatch gateway apply`).
+
+The rest of this guide is the manual way, and still the way for other setups.
+
 ## What you need
 
 - A Linux host that runs the VM, with `keylatch` installed by any path in [installation](../installation.md). The service steps use systemd user units; on another host run `keylatch gateway up` in a terminal instead.

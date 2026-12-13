@@ -130,7 +130,7 @@ esac
 # recursive directory read) is denied, and so is any shell command that names
 # one (except the safe list below). Tools reading their own config as child
 # processes (kubectl, gh, docker) are unaffected. Keep this the only list.
-PROTECTED_PATHS=".keylatch .ssh .aws .gnupg .local/share/atuin .kube .config/gcloud .docker/config.json .netrc .config/gh/hosts.yml .git-credentials .npmrc .pypirc .azure .terraform.d/credentials.tfrc.json"
+PROTECTED_PATHS=".keylatch .ssh .aws .gnupg .local/share/atuin .kube .config/gcloud .docker/config.json .netrc .config/gh/hosts.yml .git-credentials .npmrc .pypirc .azure .terraform.d/credentials.tfrc.json .config/keylatch"
 
 re_escape() {
 	printf '%s' "$1" | sed -E 's/[][\.*^$+?(){}|]/\\&/g'

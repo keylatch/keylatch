@@ -36,7 +36,7 @@ type sessionProxyHarness struct {
 
 // newSessionProxyHarness builds the real GitHub proxy for one installation
 // (octo) in front of a fake GitHub; static is proxy_static_token.
-func newSessionProxyHarness(t *testing.T, static *bool, staticFile bool) *sessionProxyHarness {
+func newSessionProxyHarness(t *testing.T, static *bool, staticFile bool, tweak ...func(*config.Config)) *sessionProxyHarness {
 	t.Helper()
 	require.NoError(t, registry.InitFromConfig(context.Background(), os.Getenv))
 	t.Setenv("KEYLATCH_GATEWAY_DIR", filepath.Join(t.TempDir(), "gw"))
@@ -65,6 +65,9 @@ func newSessionProxyHarness(t *testing.T, static *bool, staticFile bool) *sessio
 	cfg := loopbackProxyConfig(proxyTestConfig([]string{"octo/a"}, nil))
 	if static != nil {
 		cfg.Gateway = &config.GatewayConfig{Service: &config.GatewayServiceConfig{ProxyStaticToken: static}}
+	}
+	for _, f := range tweak {
+		f(&cfg)
 	}
 	h := &sessionProxyHarness{key: make([]byte, 32), store: filepath.Join(t.TempDir(), "tokens.json"), up: &recordingUpstream{}}
 	_, _ = rand.Read(h.key)

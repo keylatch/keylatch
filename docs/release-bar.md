@@ -10,7 +10,7 @@ A release carries only what has passed the bar below. Anything that has not pass
 
 - Every visible command and flag has a test that runs it and checks what it does.
 - Every command is in the generated [CLI reference](cli-reference.md), and its help text matches what it does.
-- The only hidden commands are the helpers other programs call: `git-credential`, `docker-credential`, `health`, `guard` and `mcp`.
+- The only hidden commands are the helpers other programs call: `git-credential`, `docker-credential`, `health`, `guard`, `mcp` and `sbx-credential`.
 - A command that is not finished is compiled only into a build made with the `experimental` tag ([experimental features](experimental.md)).
 
 ## Runtime modes

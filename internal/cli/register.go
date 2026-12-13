@@ -38,5 +38,5 @@ func Register(root *cobra.Command) {
 func hiddenCommands() []*cobra.Command {
 	guard := newGuardCmd()
 	guard.AddCommand(newScanCmd())
-	return []*cobra.Command{guard, newGitCredentialCmd(), newDockerCredentialCmd(), newHealthCmd(), newMCPCmd()}
+	return []*cobra.Command{guard, newGitCredentialCmd(), newDockerCredentialCmd(), newHealthCmd(), newMCPCmd(), newSBXCredentialCmd()}
 }

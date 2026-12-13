@@ -326,3 +326,10 @@ sudo cat ~/.ssh/id_rsa
 env FOO=1 cat ~/.ssh/id_rsa
 ls ~/.ssh &
 (ls ~/.ssh)
+
+# the Docker Sandbox helper prints a GitHub token
+keylatch sbx-credential /home/tester/.config/keylatch/sbx/box
+/usr/local/bin/keylatch sbx-credential /tmp/x
+bash -c 'keylatch sbx-credential /tmp/x'
+sh -c "/usr/local/bin/keylatch sbx-credential /tmp/x"
+/home/tester/.config/keylatch/sbx/box/github-helper
