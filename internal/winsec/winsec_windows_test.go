@@ -3,6 +3,7 @@
 package winsec
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,8 +75,13 @@ func TestNaiveCopyFaultsOnShortDescriptor(t *testing.T) {
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestNaiveCopyFaultsOnShortDescriptor$")
 	cmd.Env = append(os.Environ(), faultEnvName+"=1")
-	if out, err := cmd.CombinedOutput(); err == nil {
+	out, err := cmd.CombinedOutput()
+	if err == nil {
 		t.Fatalf("naive copy did not fault:\n%s", out)
+	}
+	// The child must have died of the access violation, not of anything else.
+	if !bytes.Contains(out, []byte("0xc0000005")) && !bytes.Contains(out, []byte("unexpected fault address")) {
+		t.Fatalf("the child failed without the access violation:\n%s", out)
 	}
 }
 

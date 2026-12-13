@@ -23,7 +23,7 @@ func GetSecurityInfo(h windows.Handle, objectType windows.SE_OBJECT_TYPE, info w
 	var winSD *windows.SECURITY_DESCRIPTOR
 	r, _, _ := syscall.SyscallN(procGetSecurityInfo.Addr(), uintptr(h), uintptr(objectType), uintptr(info),
 		0, 0, 0, 0, uintptr(unsafe.Pointer(&winSD)))
-	if r != 0 {
+	if uint32(r) != 0 { // a DWORD: the upper half of the register is undefined
 		return nil, syscall.Errno(uint32(r))
 	}
 	return takeSD(winSD), nil
@@ -40,7 +40,7 @@ func GetNamedSecurityInfo(name string, objectType windows.SE_OBJECT_TYPE, info w
 	var winSD *windows.SECURITY_DESCRIPTOR
 	r, _, _ := syscall.SyscallN(procGetNamedSecurityInfo.Addr(), uintptr(unsafe.Pointer(p)), uintptr(objectType), uintptr(info),
 		0, 0, 0, 0, uintptr(unsafe.Pointer(&winSD)))
-	if r != 0 {
+	if uint32(r) != 0 { // a DWORD: the upper half of the register is undefined
 		return nil, syscall.Errno(uint32(r))
 	}
 	if winSD == nil {
