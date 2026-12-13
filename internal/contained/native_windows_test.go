@@ -165,3 +165,35 @@ func TestHelperJobAnswersOnlyToTheSystem(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, none, "a run of the caller's own keeps the default")
 }
+
+// Runs in one project change its access list at once. Each change reads the
+// list and writes it back with its own entry, so without a lock the last writer
+// drops the entries the others made in between.
+func TestConcurrentGrantsKeepEveryEntry(t *testing.T) {
+	dir := t.TempDir()
+	const runs = 24
+	sids := make([]*windows.SID, runs)
+	for i := range sids {
+		sid, err := windows.StringToSid(fmt.Sprintf("S-1-15-2-1-2-3-4-5-6-%d", i+1))
+		require.NoError(t, err)
+		sids[i] = sid
+	}
+	errs := make(chan error, runs)
+	start := make(chan struct{})
+	for _, sid := range sids {
+		go func() {
+			<-start
+			errs <- changeAccess(dir, sid, true, windows.GRANT_ACCESS)
+		}()
+	}
+	close(start)
+	for range sids {
+		require.NoError(t, <-errs)
+	}
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	require.NoError(t, err)
+	list := sd.String()
+	for _, sid := range sids {
+		assert.Contains(t, list, ";;;"+sid.String()+")", "the entry of %s was dropped", sid)
+	}
+}

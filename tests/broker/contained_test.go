@@ -157,7 +157,8 @@ func TestPlatformsContainedRun(t *testing.T) {
 		var ports []string
 		for i, res := range []brokertest.Result{resA, resC} {
 			if res.Code != 0 || !strings.Contains(res.Stdout, "met") || strings.Contains(res.Output(), value) {
-				t.Fatalf("run %d did not meet the other, so they were not alive together (exit %d):\n%s", i, res.Code, redact(res.Output()))
+				other := []brokertest.Result{resA, resC}[1-i]
+				t.Fatalf("run %d did not meet the other, so they were not alive together (exit %d):\n%s\nthe other run (exit %d):\n%s", i, res.Code, redact(res.Output()), other.Code, redact(other.Output()))
 			}
 			for _, f := range strings.Fields(res.Stdout) {
 				if p, ok := strings.CutPrefix(f, "proxy="); ok {

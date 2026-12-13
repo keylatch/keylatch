@@ -339,6 +339,18 @@ jobs:
           for name in $names; do
             grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass on the installed broker"; exit 1; }
           done
+      # A broker that ended on its own leaves its crash report in the state
+      # directory and events from the service manager and error reporting.
+      - name: Show how the broker ended
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($f in 'crash.log', 'crash.log.old') {
+            $p = Join-Path $env:ProgramData "keylatch\$f"
+            if (Test-Path $p) { "== $p"; Get-Content -Raw $p } else { "no $p" }
+          }
+          Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; Id=7031,7034} -MaxEvents 50 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'keylatch' } | Sort-Object TimeCreated | Format-List TimeCreated, Id, Message
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001} -MaxEvents 50 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'keylatch' } | Sort-Object TimeCreated | Format-List TimeCreated, ProviderName, Id, Message
       # No terminal and no AI session: --yes answers the question. The command
       # runs its own scan afterwards and exits non-zero when anything of the
       # broker is left, which fails this step.

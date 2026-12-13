@@ -560,8 +560,16 @@ func containerAccess(sid *windows.SID, write bool, mode windows.ACCESS_MODE) win
 	}
 }
 
+// aclMu serialises the changes to access lists. A change reads a list, merges
+// one entry and writes the whole list back, so two runs changing the same
+// project's list at once would write back from the same starting point and
+// drop each other's entry: a run would lose its access to its own project.
+var aclMu sync.Mutex
+
 // changeAccess grants or revokes the AppContainer's access to a directory tree.
 func changeAccess(path string, sid *windows.SID, write bool, mode windows.ACCESS_MODE) error {
+	aclMu.Lock()
+	defer aclMu.Unlock()
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err

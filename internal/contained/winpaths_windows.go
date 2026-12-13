@@ -216,6 +216,8 @@ func grantHeld(d *heldDir, sid *windows.SID, write bool, mode windows.ACCESS_MOD
 }
 
 func setAccess(h windows.Handle, sid *windows.SID, write bool, mode windows.ACCESS_MODE, inherit uint32) error {
+	aclMu.Lock()
+	defer aclMu.Unlock()
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
