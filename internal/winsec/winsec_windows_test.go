@@ -147,7 +147,8 @@ func TestGetSecurityInfo(t *testing.T) {
 	if !owner.Equals(other) {
 		t.Fatalf("handle owner %v != path owner %v", owner, other)
 	}
-	if _, err := GetSecurityInfo(windows.InvalidHandle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION); err == nil {
+	// Not windows.InvalidHandle: that value is the current process's pseudo-handle.
+	if _, err := GetSecurityInfo(0, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION); err == nil {
 		t.Fatal("invalid handle accepted")
 	}
 }
