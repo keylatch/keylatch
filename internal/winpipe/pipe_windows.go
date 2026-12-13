@@ -13,6 +13,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -184,7 +185,7 @@ func (c *Conn) ClientTokenSession() (string, []string, uint32, error) {
 // read it with no right on the server's process; another account that creates
 // a pipe of the same name first cannot make the owner a SID it does not hold.
 func (c *Conn) OwnerSID() (string, error) {
-	sd, err := windows.GetSecurityInfo(c.h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	sd, err := winsec.GetSecurityInfo(c.h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
 		return "", err
 	}
@@ -440,7 +441,7 @@ func Listen(name, sddl string) (*Listener, error) { return ListenMax(name, sddl,
 // no replacement instance, so once that client is connected the pipe is busy
 // for every other process.
 func ListenMax(name, sddl string, maxInstances uint32) (*Listener, error) {
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := winsec.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return nil, err
 	}

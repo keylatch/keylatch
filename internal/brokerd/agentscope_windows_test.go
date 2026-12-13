@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 
 	"github.com/keylatch/keylatch/internal/winpeer"
@@ -27,7 +28,7 @@ func TestAgentJobSDDLGrantsTheUserOnlyAssign(t *testing.T) {
 
 func TestAgentJobIsOwnedByTheService(t *testing.T) {
 	job := testJob(t)
-	sd, err := windows.GetSecurityInfo(job, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := winsec.GetSecurityInfo(job, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestAgentJobIsOwnedByTheService(t *testing.T) {
 // user's medium process may assign to it and a low one may not.
 func TestAgentJobIsLabelledMedium(t *testing.T) {
 	job := testJob(t)
-	sd, err := windows.GetSecurityInfo(job, windows.SE_KERNEL_OBJECT, windows.LABEL_SECURITY_INFORMATION)
+	sd, err := winsec.GetSecurityInfo(job, windows.SE_KERNEL_OBJECT, windows.LABEL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}

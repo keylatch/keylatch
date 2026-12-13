@@ -15,6 +15,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 
 	"github.com/keylatch/keylatch/internal/redactor"
@@ -394,7 +395,7 @@ func childPipes() (parent [3]*os.File, child []windows.Handle, err error) {
 // privateProcessSecurity limits the user to userRights on the child's process or thread, owner rights included, so no same-user process can read its memory.
 func privateProcessSecurity(ac, user *windows.SID, userRights string) (*windows.SecurityAttributes, error) {
 	sddl := "D:P(A;;;;;OW)(A;;GA;;;SY)(A;;GA;;;" + ac.String() + ")(A;;" + userRights + ";;;" + user.String() + ")"
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := winsec.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return nil, fmt.Errorf("contained: build the process security descriptor: %w", err)
 	}
@@ -570,7 +571,7 @@ var aclMu sync.Mutex
 func changeAccess(path string, sid *windows.SID, write bool, mode windows.ACCESS_MODE) error {
 	aclMu.Lock()
 	defer aclMu.Unlock()
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := winsec.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
@@ -598,7 +599,7 @@ func jobSecurity(forAnother bool) (*windows.SecurityAttributes, error) {
 	if !forAnother {
 		return nil, nil
 	}
-	sd, err := windows.SecurityDescriptorFromString(helperJobSDDL)
+	sd, err := winsec.SecurityDescriptorFromString(helperJobSDDL)
 	if err != nil {
 		return nil, fmt.Errorf("contained: build the job's access list: %w", err)
 	}

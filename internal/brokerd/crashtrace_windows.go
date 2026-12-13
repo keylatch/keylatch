@@ -4,6 +4,7 @@ import (
 	"os"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -15,7 +16,7 @@ func openCrashFile(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;" + user.User.Sid.String() + ")(A;;FR;;;BA)")
+	sd, err := winsec.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;" + user.User.Sid.String() + ")(A;;FR;;;BA)")
 	if err != nil {
 		return nil, err
 	}

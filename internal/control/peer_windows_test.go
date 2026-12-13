@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 
 	"github.com/keylatch/keylatch/internal/winpeer"
@@ -117,7 +118,7 @@ func TestSecondListenOnTheSameNameFails(t *testing.T) {
 
 func TestPipeDACLGrantsOnlyTheDaemonAccount(t *testing.T) {
 	_, name := testPipe(t)
-	sd, err := windows.GetNamedSecurityInfo(name, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := winsec.GetNamedSecurityInfo(name, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}

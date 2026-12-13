@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
@@ -148,7 +149,7 @@ func (windowsHost) SecureDir(path, sddl string) error {
 		return err
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := winsec.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return err
 	}
@@ -205,7 +206,7 @@ func (windowsHost) CreateService(spec ServiceSpec) error {
 
 // SetServiceAccess replaces the DACL of a service, protected from inheritance.
 func (windowsHost) SetServiceAccess(name, sddl string) error {
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := winsec.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return err
 	}

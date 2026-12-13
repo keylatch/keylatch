@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -28,7 +29,7 @@ func openNoFollow(path string) (windows.Handle, windows.ByHandleFileInformation,
 		_ = windows.CloseHandle(h)
 		return 0, fi, "", err
 	}
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	sd, err := winsec.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
 		_ = windows.CloseHandle(h)
 		return 0, fi, "", err
@@ -121,7 +122,7 @@ func checkAdminDir(path, serviceSID string) error {
 	if err := vetOwnedByAdmin(path, fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0, ownerSID); err != nil {
 		return err
 	}
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := winsec.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
@@ -156,7 +157,7 @@ func checkAdminDir(path, serviceSID string) error {
 // An existing directory is used only when it is not a reparse point and an
 // administrator or SYSTEM owns it; its owner is never changed.
 func openSecureDir(path, sddl string) (windows.Handle, error) {
-	sd, err := windows.SecurityDescriptorFromString("O:BA" + sddl)
+	sd, err := winsec.SecurityDescriptorFromString("O:BA" + sddl)
 	if err != nil {
 		return 0, err
 	}
@@ -181,7 +182,7 @@ func openSecureDir(path, sddl string) (windows.Handle, error) {
 		_ = windows.CloseHandle(h)
 		return 0, err
 	}
-	owned, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	owned, err := winsec.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
 		_ = windows.CloseHandle(h)
 		return 0, err

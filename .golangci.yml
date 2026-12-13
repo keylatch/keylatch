@@ -27,8 +27,13 @@ linters:
     - staticcheck  # comprehensive static analysis
     - unused       # detect unused code
     - gosec        # security-focused linter
+    - forbidigo    # banned x/sys security descriptor readers
 
   settings:
+    forbidigo:
+      forbid:
+        - pattern: ^windows\.(GetSecurityInfo|GetNamedSecurityInfo|SecurityDescriptorFromString)$
+          msg: x/sys copies past short descriptors and can fault; use the same-named function in internal/winsec.
     errcheck:
       # Type assertion ok-idiom is already enforced by code review; the linter
       # flagging `v.(T)` inside sync.Map ok-checks creates noise without value.

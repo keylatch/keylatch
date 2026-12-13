@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 
 	"github.com/keylatch/keylatch/internal/winpeer"
@@ -45,7 +46,7 @@ func newAgentJob(name, userSID string) (windows.Handle, error) {
 	if err != nil {
 		return 0, fmt.Errorf("brokerd: read the service account: %w", err)
 	}
-	sd, err := windows.SecurityDescriptorFromString(agentJobSDDL(service, userSID))
+	sd, err := winsec.SecurityDescriptorFromString(agentJobSDDL(service, userSID))
 	if err != nil {
 		return 0, fmt.Errorf("brokerd: build the job object's access list: %w", err)
 	}

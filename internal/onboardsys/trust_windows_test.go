@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
@@ -13,7 +14,7 @@ import (
 
 func descriptor(t *testing.T, sddl string) *windows.SECURITY_DESCRIPTOR {
 	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := winsec.SecurityDescriptorFromString(sddl)
 	require.NoError(t, err)
 	return sd
 }

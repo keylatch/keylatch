@@ -139,6 +139,15 @@ jobs:
         with:
           version: v2.14.0
           args: --config=.golangci.yml --timeout=10m
+      # The Linux run never loads *_windows.go files; the calls banned for Windows
+      # are checked there with GOOS set.
+      - name: banned calls in the Windows code
+        uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7.0.1
+        env:
+          GOOS: windows
+        with:
+          version: v2.14.0
+          args: --config=.golangci.yml --enable-only forbidigo --timeout=10m
 
   naming:
     # Code, docs and commit subjects describe what the code does, never the

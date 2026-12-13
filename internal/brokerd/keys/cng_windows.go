@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"unsafe"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -104,7 +105,7 @@ func (p cngProv) create(name, serviceSID string) (uintptr, error) {
 		freeKey(k)
 		return 0, err
 	}
-	sd, err := windows.SecurityDescriptorFromString(CNGKeySDDL(serviceSID))
+	sd, err := winsec.SecurityDescriptorFromString(CNGKeySDDL(serviceSID))
 	if err != nil {
 		freeKey(k)
 		return 0, err

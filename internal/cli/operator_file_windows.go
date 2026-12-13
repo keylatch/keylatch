@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/keylatch/keylatch/internal/winsec"
 	"golang.org/x/sys/windows"
 )
 
@@ -28,7 +29,7 @@ func readOperatorFile(path string) ([]byte, error) {
 }
 
 func ownedByCurrentUser(path string) error {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	sd, err := winsec.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
 		return fmt.Errorf("%s: read owner: %w", path, err)
 	}
