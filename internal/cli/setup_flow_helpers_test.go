@@ -75,9 +75,12 @@ func stubSetup(t *testing.T, vs vaultState) *setupStubs {
 	cbIsolate(t)
 	s := &setupStubs{hostAllowed: true}
 	withOSKeychain(t, vs.KeychainErr)
+	oldWSL := setupOnWSL
+	setupOnWSL = func() bool { return false }
 	oldDetect, oldConns, oldSelf, oldDoctor, oldRows := detectVaults, setupConnections, setupRunSelf, setupDoctor, setupAgentRows
 	oldBroker, oldDecide, oldAllow, oldLauncher, oldCaller := setupBrokerHost, setupHostDecision, setupAllowHost, launcherCheck, setupTryCaller
 	t.Cleanup(func() {
+		setupOnWSL = oldWSL
 		detectVaults, setupConnections, setupRunSelf, setupDoctor, setupAgentRows = oldDetect, oldConns, oldSelf, oldDoctor, oldRows
 		setupBrokerHost, setupHostDecision, setupAllowHost, launcherCheck, setupTryCaller = oldBroker, oldDecide, oldAllow, oldLauncher, oldCaller
 	})

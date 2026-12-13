@@ -19,6 +19,7 @@ import (
 	"github.com/keylatch/keylatch/internal/backend/bw"
 	"github.com/keylatch/keylatch/internal/backend/dispatch"
 	"github.com/keylatch/keylatch/internal/bootstrap"
+	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/config"
 	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -210,6 +211,16 @@ func (r *setupRun) confirm(prompt string) (bool, error) {
 	return false, nil
 }
 
+// setupOnWSL reports whether setup runs inside WSL. Tests replace it.
+var setupOnWSL = brokerd.OnWSL
+
+// wslNotice is shown before setup saves anything on WSL. It says only what is
+// certain; the Windows risk is named as a possibility, and the technical
+// reason is in docs/guides/broker-linux.md.
+const wslNotice = "Keylatch works in WSL, with less protection than on ordinary Linux: " +
+	"programs running on Windows may be able to get around it. " +
+	"Keep using it only if you trust the programs on this PC."
+
 // setupEnv describes this machine to the flow.
 var setupEnv = func() onboarding.Env {
 	return onboarding.Env{
@@ -398,6 +409,15 @@ func (r *setupRun) run() error {
 		r.say("")
 		for _, h := range r.flow.Hints() {
 			r.say("%s", h)
+		}
+	}
+	if setupOnWSL() {
+		if r.o.interactive {
+			r.say("%s", wslNotice)
+			r.say("")
+		} else {
+			r.result.Warnings = append(r.result.Warnings, wslNotice)
+			r.say("warning: %s", wslNotice)
 		}
 	}
 	brokerSet := r.c.Flags().Changed("broker")

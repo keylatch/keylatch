@@ -92,7 +92,7 @@ func TestSetupVault_InteractiveOffersTheThreeVaultsInOrder(t *testing.T) {
 		{name: "number 3 is Bitwarden", input: "3\n", state: readyBW, backend: "bw"},
 		{name: "the id works", input: "bitwarden\n", state: readyBW, backend: "bw"},
 		{name: "Enter takes the signed-in vault", input: "\n", state: readyBW, backend: "bw", want: "Bitwarden (default)"},
-		{name: "keychain unavailable", input: "1\n", state: noVault, code: "keychain_unavailable"},
+		{name: "keychain unavailable", input: "3\n", state: noVault, code: "keychain_unavailable"},
 		{name: "closed input", input: "", state: readyOP, code: "input_required"},
 		{name: "not signed in, sign-in declined", input: "3\nn\n", state: vaultState{BWFound: true, BWErr: errors.New("locked")}, code: "vault_locked"},
 		{name: "tool missing", input: "2\n", state: vaultState{}, code: "vault_not_found"},
@@ -104,7 +104,12 @@ func TestSetupVault_InteractiveOffersTheThreeVaultsInOrder(t *testing.T) {
 			cbScriptStdin(t, tc.input)
 			out, stderr, err := cbRun(t, "setup", "--broker=no", "--no-daemon-start")
 			i1, i2, i3 := strings.Index(out, "OS keychain"), strings.Index(out, "1Password"), strings.Index(out, "Bitwarden")
-			require.True(t, 0 <= i1 && i1 < i2 && i2 < i3, "order of the choices:\n%s", out)
+			if tc.state.KeychainErr == nil {
+				require.True(t, 0 <= i1 && i1 < i2 && i2 < i3, "order of the choices:\n%s", out)
+			} else {
+				j1, j2, j3 := strings.Index(out, "1) 1Password"), strings.Index(out, "2) Bitwarden"), strings.Index(out, "3) OS keychain")
+				require.True(t, 0 <= j1 && j1 < j2 && j2 < j3, "the keychain comes last when it cannot be used:\n%s", out)
+			}
 			if tc.want != "" {
 				assert.Contains(t, out, tc.want)
 			}
@@ -188,4 +193,13 @@ func useDefaultKeychainUnderHome(t *testing.T, realHome, home string) {
 	security(home, "default-keychain", "-d", "user", "-s", keychain)
 	t.Logf("default keychain under the test's HOME: %s; search list: %s",
 		security(home, "default-keychain", "-d", "user"), security(home, "list-keychains", "-d", "user"))
+}
+
+func TestSetupVault_NoKeyringOffersPasswordManagersFirst(t *testing.T) {
+	stubSetup(t, vaultState{KeychainErr: errors.New("no keyring"), BWFound: true, BWReady: true})
+	cbScriptStdin(t, "\n")
+	out, stderr, err := cbRun(t, "setup", "--broker=no", "--no-daemon-start")
+	require.NoError(t, err, stderr)
+	assert.Contains(t, out, "Bitwarden (default)")
+	assert.Equal(t, "bw", cbLoadConfig(t, os.Getenv("KEYLATCH_CONFIG_DIR")).Backend)
 }
