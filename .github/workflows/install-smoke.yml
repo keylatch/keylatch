@@ -95,7 +95,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Secret Service keyring for the OS keychain
-        run: sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus gnome-keyring
       - name: setup, one gateway run and agent check with the installed package
         run: bash tests/install-smoke/run.sh /usr/bin
       # The system broker, installed and purged as the package's own binaries:
