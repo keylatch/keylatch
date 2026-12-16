@@ -42,11 +42,15 @@ cosign verify-blob \
   --signature "$work/$sums.sig" \
   "$work/$sums" >/dev/null
 
-if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
-(cd "$work" && grep -F "  ${asset}" "$sums" | "${sha[@]}" --check --strict --status)
+# macOS ships a BSD sha256sum without --strict, so compare the digests here.
+want="$(awk -v a="$asset" '$2 == a { print $1 }' "$work/$sums")"
+if command -v shasum >/dev/null; then got="$(shasum -a 256 "$work/$asset")"; else got="$(sha256sum "$work/$asset")"; fi
+got="${got%% *}"
+[[ -n "$want" && "$want" == "$got" ]] || { echo "fetch-archive.sh: checksum mismatch or missing entry for $asset" >&2; exit 1; }
 
 mkdir -p "$dest"
 case "$ext" in
   tar.gz) tar -xzf "$work/$asset" -C "$dest" ;;
-  zip) unzip -oq "$work/$asset" -d "$dest" ;;
+  # Git Bash on Windows has no unzip.
+  zip) pwsh -NoProfile -Command "Expand-Archive -Force -LiteralPath '$(cygpath -w "$work/$asset")' -DestinationPath '$(cygpath -w "$dest")'" ;;
 esac

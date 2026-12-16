@@ -96,6 +96,14 @@ jobs:
           cache: true
       - name: Secret Service keyring for the OS keychain
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+      # The package brings polkitd, so approvals go through polkit, and a hosted
+      # runner has no one to type the password. This rule answers yes for the
+      # keylatch action and only for the runner's user; the last step removes it.
+      - name: approve the keylatch polkit action for this user
+        run: |
+          set -euo pipefail
+          printf 'polkit.addRule(function(action, subject) {\n  if (action.id == "dev.keylatch.privileged" && subject.user == "%s") { return polkit.Result.YES; }\n});\n' "$(id -un)" |
+            sudo tee /etc/polkit-1/rules.d/49-keylatch-test.rules >/dev/null
       - name: setup, one gateway run and agent check with the installed package
         run: bash tests/install-smoke/run.sh /usr/bin
       # The system broker, installed and purged as the package's own binaries:
@@ -113,6 +121,7 @@ jobs:
             sudo /usr/bin/keylatch broker uninstall --purge --yes
           fi
           if dpkg -s keylatch >/dev/null 2>&1; then sudo apt-get remove -y keylatch; fi
+          sudo rm -f /etc/polkit-1/rules.d/49-keylatch-test.rules
           if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
 
   fedora:
