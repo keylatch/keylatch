@@ -313,6 +313,15 @@ jobs:
             ($_.FileSystemRights -band ([System.Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, TakeOwnership, ChangePermissions')) -ne 0
           }
           if ($userWrite) { throw "users can change $dest\keylatchd.exe" }
+      # The state folders' owners and access lists, when the broker install fails.
+      - name: Show the broker folders
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($d in 'keylatch', 'keylatch-admin') {
+            $p = Join-Path $env:ProgramData $d
+            if (Test-Path $p) { icacls $p; Get-ChildItem -Force $p | Format-Table Mode, LastWriteTime, Name } else { "$p does not exist" }
+          }
       - name: purge the system broker and uninstall the package
         if: always()
         shell: pwsh
