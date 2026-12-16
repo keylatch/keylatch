@@ -167,8 +167,22 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        if: ${{ contains(inputs.tag, '-') }}
+        with:
+          cosign-release: 'v2.6.1'
+      # Release candidates stay out of the tap, which keeps the last stable
+      # release; they are installed from the signed archive.
+      - name: install the release candidate archive
+        if: ${{ contains(inputs.tag, '-') }}
+        run: |
+          set -euo pipefail
+          bash tests/install-smoke/fetch-archive.sh "$TAG" "$RUNNER_TEMP/keylatch"
+          "$RUNNER_TEMP/keylatch/keylatch" --version | grep -F "${TAG#v}"
+          echo "KEYLATCH_BIN=$RUNNER_TEMP/keylatch" >> "$GITHUB_ENV"
       # The tap is updated after the release is published, so wait for it.
       - name: install from the tap
+        if: ${{ !contains(inputs.tag, '-') }}
         run: |
           set -euo pipefail
           brew tap keylatch/tap
@@ -179,15 +193,16 @@ jobs:
           done
           brew install keylatch/tap/keylatch
           keylatch --version | grep -F "${TAG#v}"
+          echo "KEYLATCH_BIN=$(brew --prefix)/bin" >> "$GITHUB_ENV"
       - name: setup, one gateway run and agent check with the installed package
-        run: bash tests/install-smoke/run.sh "$(brew --prefix)/bin"
+        run: bash tests/install-smoke/run.sh "$KEYLATCH_BIN"
       # What a Homebrew user runs: setup copies keylatch and keylatchd from the
       # user-owned prefix into /usr/local/libexec/keylatch, root-owned, and the
       # broker runs those copies.
       - name: install the system broker
         run: |
           set -euo pipefail
-          sudo "$(brew --prefix)/bin/keylatch" setup broker
+          sudo "$KEYLATCH_BIN/keylatch" setup broker
           sudo launchctl print system/dev.keylatch.broker >/dev/null
           for f in /usr/local/libexec/keylatch/keylatchd /usr/local/libexec/keylatch/keylatch; do
             [ "$(stat -f '%Su %Lp' "$f")" = "root 755" ] || { echo "$f is not a root-owned 0755 copy"; exit 1; }
@@ -202,7 +217,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          kl="$(brew --prefix)/bin/keylatch"
+          kl="${KEYLATCH_BIN:-$(brew --prefix)/bin}/keylatch"
           if [ -x "$kl" ]; then sudo "$kl" broker uninstall --purge --yes; fi
           if [ -e /usr/local/libexec/keylatch ]; then echo "the purge left /usr/local/libexec/keylatch"; exit 1; fi
           if brew list --formula keylatch >/dev/null 2>&1; then brew uninstall keylatch/tap/keylatch; fi
@@ -222,7 +237,23 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        if: ${{ contains(inputs.tag, '-') }}
+        with:
+          cosign-release: 'v2.6.1'
+      # Release candidates stay out of the bucket, which keeps the last stable
+      # release; they are installed from the signed archive.
+      - name: install the release candidate archive
+        if: ${{ contains(inputs.tag, '-') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(cygpath -u "$RUNNER_TEMP")/keylatch"
+          bash tests/install-smoke/fetch-archive.sh "$TAG" "$dir"
+          "$dir/keylatch.exe" --version | grep -F "${TAG#v}"
+          echo "KEYLATCH_INSTALL_DIR=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
       - name: install from the bucket
+        if: ${{ !contains(inputs.tag, '-') }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
