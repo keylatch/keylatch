@@ -92,6 +92,8 @@ func TestPlatformMethodNeedsBinaryAndPolicy(t *testing.T) {
 
 // polkitd refuses details from a caller that is neither root nor the action's
 // owner, whatever the user answers, so passing any would deny every approval.
+// Without a registered agent (SSH, no desktop) pkcheck must ask on the
+// terminal, or every approval there fails.
 func TestPolkitConfirmPassesNoDetails(t *testing.T) {
 	args := filepath.Join(t.TempDir(), "args")
 	p := &polkit{
@@ -106,7 +108,7 @@ func TestPolkitConfirmPassesNoDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("--action-id\n%s\n--process\n42,7,%d\n--allow-user-interaction\n", polkitAction, os.Getuid())
+	want := fmt.Sprintf("--action-id\n%s\n--process\n42,7,%d\n--allow-user-interaction\n--enable-internal-agent\n", polkitAction, os.Getuid())
 	if string(got) != want {
 		t.Fatalf("pkcheck arguments = %q, want %q", got, want)
 	}
