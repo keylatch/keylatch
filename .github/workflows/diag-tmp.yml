@@ -1,0 +1,18 @@
+name: diag-tmp
+on:
+  push:
+    branches: [fix/windows-broker-state-dir]
+    paths: ['.github/workflows/diag-tmp.yml']
+jobs:
+  p:
+    runs-on: windows-latest
+    steps:
+      - name: bash
+        shell: bash
+        run: /c/Windows/System32/whoami.exe /priv | grep -E "Backup|Restore|Debug"
+      - name: pwsh
+        shell: pwsh
+        run: whoami /priv | Select-String 'Backup|Restore|Debug'
+      - name: pwsh runs bash
+        shell: pwsh
+        run: bash -c "/c/Windows/System32/whoami.exe /priv | grep -E 'Backup|Restore|Debug'"
