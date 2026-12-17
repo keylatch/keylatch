@@ -9,37 +9,39 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: dev-plain
-            tags: ''
-            ldv: ''
-          - name: version-plain
-            tags: ''
-            ldv: '0.1.0-rc.1'
-          - name: version-release
-            tags: 'production,release'
-            ldv: '0.1.0-rc.1'
+        name: [pwsh-local, pwsh-archive]
     name: ${{ matrix.name }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: matrix.name == 'pwsh-local'
         with:
           go-version-file: go.mod
           cache: true
-      - name: build and setup
+      - name: get programs
         shell: bash
-        env:
-          TAGS: ${{ matrix.tags }}
-          LDV: ${{ matrix.ldv }}
         run: |
-          set -x
           d="$RUNNER_TEMP/kl"; mkdir -p "$d"
-          flags="-s -w"
-          if [ -n "$LDV" ]; then flags="$flags -X github.com/keylatch/keylatch/internal/version.Version=$LDV"; fi
-          for b in keylatch keylatchd; do CGO_ENABLED=0 go build -tags "$TAGS" -ldflags "$flags" -o "$d/$b.exe" ./cmd/$b; done
-          "$d/keylatch.exe" --version
-          "$d/keylatch.exe" setup broker || echo "SETUP FAILED"
-          cmd.exe /c "dir /q C:\\ProgramData\\keylatch" || true
-          icacls 'C:\ProgramData\keylatch' || true
+          if [ "${{ matrix.name }}" = pwsh-local ]; then
+            for b in keylatch keylatchd; do CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/keylatch/keylatch/internal/version.Version=0.1.0-rc.1" -o "$d/$b.exe" ./cmd/$b; done
+          else
+            gh release download v0.1.0-rc.1 --repo keylatch/keylatch -p '*windows_amd64.zip' -D "$RUNNER_TEMP/dl"
+            ls "$RUNNER_TEMP/dl"
+            unzip -o "$RUNNER_TEMP"/dl/*.zip -d "$d"
+          fi
+          ls "$d"
+      - name: setup broker
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'kl'
+          & "$d\keylatch.exe" --version
+          Get-AuthenticodeSignature "$d\keylatch.exe" | Format-List Status, StatusMessage
+          & "$d\keylatch.exe" setup broker
+          "exit $LASTEXITCODE"
+          cmd /c "dir /q /a:d $env:ProgramData\keylatch*"
+          icacls "$env:ProgramData\keylatch"
+          exit 0
