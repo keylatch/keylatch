@@ -186,7 +186,9 @@ func installShared(t *testing.T) error {
 	} else if err := placeBinaries(); err != nil {
 		return err
 	}
+	restore := withoutFilePrivileges()
 	res, err := priv(setup, "setup", "broker")
+	restore()
 	if err != nil {
 		return err
 	}
