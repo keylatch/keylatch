@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [pwsh-local, pwsh-archive]
+        name: [pwsh-local]
     name: ${{ matrix.name }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -28,10 +28,6 @@ jobs:
           d="$RUNNER_TEMP/kl"; mkdir -p "$d"
           if [ "${{ matrix.name }}" = pwsh-local ]; then
             for b in keylatch keylatchd; do CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/keylatch/keylatch/internal/version.Version=0.1.0-rc.1" -o "$d/$b.exe" ./cmd/$b; done
-          else
-            gh release download v0.1.0-rc.1 --repo keylatch/keylatch -p '*windows_amd64.zip' -D "$RUNNER_TEMP/dl"
-            ls "$RUNNER_TEMP/dl"
-            unzip -o "$RUNNER_TEMP"/dl/*.zip -d "$d"
           fi
           ls "$d"
       - name: setup broker
