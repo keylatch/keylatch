@@ -30,8 +30,8 @@ func canElevate() bool {
 // that the Administrators cannot open without them, which hides the failure a
 // person sees.
 func withoutFilePrivileges() (restore func()) {
-	tok, err := windows.OpenCurrentProcessToken()
-	if err != nil {
+	var tok windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &tok); err != nil {
 		return func() {}
 	}
 	var off []windows.LUID
