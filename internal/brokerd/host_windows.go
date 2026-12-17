@@ -142,8 +142,11 @@ func (windowsHost) SetServiceImage(name, exe string, args []string) error {
 // that is already there is used only when it is not a junction or other link and
 // an administrator or SYSTEM owns it; it is refused otherwise, and neither its
 // owner nor the permissions of what a link names are ever changed. The DACL is
-// set through the handle that was checked.
+// set through the handle that was checked. The handle is opened with the backup
+// and restore privileges on, because the DACL the directory has, or gets, does
+// not name the Administrators who own it.
 func (windowsHost) SecureDir(path, sddl string) error {
+	defer withBackupRestore()()
 	h, err := openSecureDir(path, sddl)
 	if err != nil {
 		return err
