@@ -27,7 +27,9 @@ for f in keylatch keylatchd; do
   [[ -f $src/$f$ext ]] || { echo "FAIL: $src/$f$ext is not installed" >&2; exit 1; }
   cp "$src/$f$ext" "$bin/$f$ext"
 done
-(cd "$root" && CGO_ENABLED=0 go build -trimpath -o "$bin/harness/claude$ext" ./tests/onboarding/fakeharness)
+# The fake harness is a test helper: it needs no VCS stamp, and the repository
+# checkout belongs to another user inside the Fedora container.
+(cd "$root" && CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$bin/harness/claude$ext" ./tests/onboarding/fakeharness)
 "$bin/keylatch$ext" --version
 
 case "$os" in
