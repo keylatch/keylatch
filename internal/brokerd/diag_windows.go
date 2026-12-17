@@ -3,6 +3,7 @@ package brokerd
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -41,6 +42,13 @@ func diagOpen(path string) {
 				fmt.Fprintf(os.Stderr, "diag BA attributes %#x\n", g.Attributes)
 			}
 		}
+	}
+	out, _ := exec.Command("whoami", "/priv", "/fo", "csv", "/nh").CombinedOutput()
+	fmt.Fprintf(os.Stderr, "diag privs\n%s\n", out)
+	var tt windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &tt); err == nil {
+		fmt.Fprintf(os.Stderr, "diag THREAD TOKEN PRESENT\n")
+		_ = tt.Close()
 	}
 	if os.Getenv("DIAG_ONCE") == "" {
 		fmt.Fprintf(os.Stderr, "diag done\n")

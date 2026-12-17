@@ -173,6 +173,7 @@ func openSecureDir(path, sddl string) (windows.Handle, error) {
 	if err := windows.CreateDirectory(p, sa); err != nil && err != windows.ERROR_ALREADY_EXISTS { //nolint:errorlint // a syscall.Errno compared with its constant
 		return 0, fmt.Errorf("create: %w", err)
 	}
+	diagOpen(path)
 	h, err := windows.CreateFile(p, windows.READ_CONTROL|windows.WRITE_DAC, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
 		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
