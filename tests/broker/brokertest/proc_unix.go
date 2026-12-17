@@ -20,3 +20,7 @@ func canElevate() bool {
 	res, err := execCmd(os.Environ(), "", "sudo", "-n", "true")
 	return err == nil && res.Code == 0
 }
+
+// withoutFilePrivileges has nothing to switch off: sudo gives no privilege that
+// a shell could have left on.
+func withoutFilePrivileges() (restore func()) { return func() {} }
