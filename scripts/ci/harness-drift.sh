@@ -62,12 +62,14 @@ echo "== keylatch doctor --agents"
 
 echo "== $list_cmd"
 read -r -a list_argv <<< "$list_cmd"
+# A harness may install the packages of the plugin the installer wrote before
+# it lists anything (opencode does, into its config folder), so give it time.
 status=0
-output="$(timeout 60s "${list_argv[@]}" 2>&1)" || status=$?
+output="$(timeout 180s "${list_argv[@]}" 2>&1)" || status=$?
 if [[ $status -ne 0 ]]; then
   echo "$output"
   if [[ $status -eq 124 ]]; then
-    echo "::error::$list_cmd did not finish within 60s after the install"
+    echo "::error::$list_cmd did not finish within 180s after the install"
   else
     echo "::error::$list_cmd failed after the install (exit $status)"
   fi
