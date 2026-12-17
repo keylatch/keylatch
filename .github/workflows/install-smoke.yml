@@ -298,6 +298,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          cmd /c "dir /q /a:d $env:ProgramData\keylatch*"
           & "$env:KEYLATCH_INSTALL_DIR\keylatch.exe" setup broker
           if ($LASTEXITCODE -ne 0) { throw "setup broker exited $LASTEXITCODE" }
           Get-Service keylatch | Out-Null
@@ -318,10 +319,12 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
+          cmd /c "dir /q /a:d $env:ProgramData\keylatch*"
           foreach ($d in 'keylatch', 'keylatch-admin') {
             $p = Join-Path $env:ProgramData $d
-            if (Test-Path $p) { icacls $p; Get-ChildItem -Force $p | Format-Table Mode, LastWriteTime, Name } else { "$p does not exist" }
+            if (Test-Path $p) { icacls $p } else { "$p does not exist" }
           }
+          whoami /groups /fo list | Select-String -Context 0,3 'S-1-5-32-544'
       - name: purge the system broker and uninstall the package
         if: always()
         shell: pwsh
