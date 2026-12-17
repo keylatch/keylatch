@@ -37,7 +37,11 @@ export HOME="$drift_home" USERPROFILE="$drift_home"
 unset CLAUDE_CONFIG_DIR CODEX_HOME COPILOT_HOME GEMINI_CLI_HOME XDG_CONFIG_HOME
 
 command -v "$exe" >/dev/null || { echo "::error::$exe is not installed"; exit 1; }
-version="$(timeout 20s "$exe" --version 2>&1 | head -c 1024 | head -n 1)"
+# The first line only, read in the shell: a pipe into head would end the
+# command early, and pipefail would turn that into a failure.
+version="$(timeout 20s "$exe" --version 2>&1)" || true
+version="${version%%$'\n'*}"
+version="${version:0:200}"
 echo "== $exe $version"
 
 echo "== agent install --dry-run"
@@ -58,6 +62,16 @@ echo "== keylatch doctor --agents"
 
 echo "== $list_cmd"
 read -r -a list_argv <<< "$list_cmd"
-output="$(timeout 60s "${list_argv[@]}" 2>&1)" || { echo "$output"; echo "::error::$list_cmd failed after the install"; exit 1; }
+status=0
+output="$(timeout 60s "${list_argv[@]}" 2>&1)" || status=$?
+if [[ $status -ne 0 ]]; then
+  echo "$output"
+  if [[ $status -eq 124 ]]; then
+    echo "::error::$list_cmd did not finish within 60s after the install"
+  else
+    echo "::error::$list_cmd failed after the install (exit $status)"
+  fi
+  exit 1
+fi
 echo "$output"
 echo "$output" | grep -qi keylatch || { echo "::error::$exe does not list the Keylatch MCP server"; exit 1; }
