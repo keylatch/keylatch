@@ -176,10 +176,17 @@ func installShared(t *testing.T) error {
 	}
 	// Mark installed first: a half-finished install is still torn down.
 	shared.installed = true
-	if err := placeBinaries(); err != nil {
+	// On Windows setup runs from the build directory, as it does for a program
+	// unpacked from an archive or put there by a package manager: it then copies
+	// both programs into Program Files itself, a path a run from the installed
+	// keylatch never takes. The other systems start from the installed programs.
+	setup := installedKeylatch()
+	if runtime.GOOS == "windows" {
+		setup = shared.keylatch
+	} else if err := placeBinaries(); err != nil {
 		return err
 	}
-	res, err := priv(installedKeylatch(), "setup", "broker")
+	res, err := priv(setup, "setup", "broker")
 	if err != nil {
 		return err
 	}
