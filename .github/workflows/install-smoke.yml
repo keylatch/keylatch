@@ -287,6 +287,13 @@ jobs:
           if ($out -notmatch [regex]::Escape($want)) { throw "keylatch --version printed: $out" }
           $dir = (scoop prefix keylatch/keylatch)
           "KEYLATCH_INSTALL_DIR=$dir" | Add-Content -Path $env:GITHUB_ENV
+      - name: setup, one gateway run and agent check with the installed package
+        shell: bash
+        run: bash tests/install-smoke/run.sh "$(cygpath -u "$KEYLATCH_INSTALL_DIR")"
+      # What a Scoop user runs from an elevated shell (the runner's is): setup
+      # copies the programs from the user-owned Scoop folder into Program
+      # Files\Keylatch, which only administrators can change, and the services
+      # run those copies.
       - name: install the system broker
         shell: pwsh
         run: |
@@ -308,13 +315,6 @@ jobs:
           }
           if ($userWrite) { throw "users can change $dest\keylatchd.exe" }
       # The state folders' owners and access lists, when the broker install fails.
-      - name: setup, one gateway run and agent check with the installed package
-        shell: bash
-        run: bash tests/install-smoke/run.sh "$(cygpath -u "$KEYLATCH_INSTALL_DIR")"
-      # What a Scoop user runs from an elevated shell (the runner's is): setup
-      # copies the programs from the user-owned Scoop folder into Program
-      # Files\Keylatch, which only administrators can change, and the services
-      # run those copies.
       - name: Show the broker folders
         if: failure()
         shell: pwsh
